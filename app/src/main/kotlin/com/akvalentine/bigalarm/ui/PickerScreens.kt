@@ -319,10 +319,11 @@ fun OnceDateScreen(onDone: () -> Unit, today: LocalDate = LocalDate.now()) {
         return
     }
     DatePicker(
-        // A past draft date is legitimate until final Save (SaveValidation guards it there), so the
-        // picker shows it unchanged instead of coercing it to today. Omitting minValidDate uses the
-        // picker's stable 1900-2100 range, which includes the draft and past months; today is used
-        // only when no date is set. The picker still enforces calendar validity (e.g. leap days).
+        // A past draft date is legitimate until final Save: AlarmActions.save checks it with
+        // SaveValidation and refuses a past one-off without writing, and the editor then asks for a
+        // future date. So the picker shows the draft unchanged instead of coercing it to today.
+        // Omitting minValidDate uses the picker's stable 1900-2100 range, which includes the draft
+        // and past months; today is used only when no date is set. The picker still enforces calendar validity (e.g. leap days).
         initialDate = alarm.repeat.anchorEpochDay?.let(LocalDate::ofEpochDay) ?: today,
         onDatePicked = { date ->
             EditDraft.update { it.copy(repeat = it.repeat.copy(type = RepeatType.ONCE, anchorEpochDay = date.toEpochDay())) }

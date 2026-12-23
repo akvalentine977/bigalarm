@@ -3,6 +3,7 @@ package com.akvalentine.bigalarm.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -112,31 +113,73 @@ class SaveValidationTest {
         assertTrue(SaveValidation.validateForSave(expired, reEnabled, now) is SaveValidation.Result.PastOnce)
     }
 
-    // ---- D6: calendar edges, DST, a stale snooze, and a cancelled editor ----
+    // ---- D6: calendar edges, DST gap and overlap, and a stale snooze ----
+    // (A cancelled editor writes nothing because nothing calls Save; that is checked where the
+    // editor exists, in the instrumented EditAlarmScreenTest.)
 
     @Test
-    fun d6LeapDayShortMonthDstStaleSnoozeAndCancelledEditor() {
+    fun d6LeapDayAndShortMonthEnds() {
         // Leap day in a future year is a valid calendar date and resolves to a future trigger.
         val leap = datedOnce(LocalDate.of(2028, 2, 29), h = 8, mi = 0)
         assertEquals(SaveValidation.Result.Ok, SaveValidation.validateForSave(null, leap, now))
 
-        // A short-month edge: 31 Dec of a future year validates.
-        val yearEnd = datedOnce(LocalDate.of(2027, 12, 31), h = 23, mi = 59)
-        assertEquals(SaveValidation.Result.Ok, SaveValidation.validateForSave(null, yearEnd, now))
+        // The last day of February in a common year, and of a 30-day month, resolve to that day
+        // (not rolled into the next month) and are accepted.
+        val feb28 = datedOnce(LocalDate.of(2027, 2, 28), h = 23, mi = 59)
+        assertEquals(at(2027, 2, 28, 23, 59), Schedule.nextTrigger(feb28, now))
+        assertEquals(SaveValidation.Result.Ok, SaveValidation.validateForSave(null, feb28, now))
+        val apr30 = datedOnce(LocalDate.of(2027, 4, 30), h = 23, mi = 59)
+        assertEquals(at(2027, 4, 30, 23, 59), Schedule.nextTrigger(apr30, now))
+        assertEquals(SaveValidation.Result.Ok, SaveValidation.validateForSave(null, apr30, now))
 
-        // DST gap: 02:30 on 14 Mar 2027 does not exist in America/New_York (DST starts that day);
-        // Schedule shifts it forward and the alarm is still a valid future one-off (no phantom).
-        val dst = datedOnce(LocalDate.of(2027, 3, 14), h = 2, mi = 30)
-        assertEquals(SaveValidation.Result.Ok, SaveValidation.validateForSave(null, dst, now))
+        // The end of the last 30-day month before now is in the past: rejected.
+        val nov30 = datedOnce(LocalDate.of(2026, 11, 30), h = 23, mi = 59)
+        assertEquals(SaveValidation.Result.PastOnce, SaveValidation.validateForSave(null, nov30, now))
+    }
 
-        // A stale (expired) snooze on a past dated one-off is ignored; it is still rejected as past.
+    @Test
+    fun d6DstGapResolvesForwardToTheInstantScheduleUses() {
+        // 02:30 on 14 Mar 2027 does not exist in America/New_York (clocks jump 02:00 EST -> 03:00
+        // EDT). Schedule shifts it forward by the gap, to 03:30 EDT = 07:30 UTC, and that future
+        // instant is what the guard accepts (no phantom, no rejection).
+        val gap = datedOnce(LocalDate.of(2027, 3, 14), h = 2, mi = 30)
+        assertEquals(Instant.parse("2027-03-14T07:30:00Z"), Schedule.nextTrigger(gap, now)?.toInstant())
+        assertEquals(SaveValidation.Result.Ok, SaveValidation.validateForSave(null, gap, now))
+    }
+
+    @Test
+    fun d6DstOverlapUsesTheEarlierOffset() {
+        // 01:30 on 1 Nov 2026 happens twice in America/New_York (01:30 EDT, then 01:30 EST).
+        // Schedule picks the earlier offset: 01:30 EDT = 05:30 UTC.
+        val overlap = datedOnce(LocalDate.of(2026, 11, 1), h = 1, mi = 30)
+        val before = at(2026, 10, 31, 12, 0)
+        assertEquals(Instant.parse("2026-11-01T05:30:00Z"), Schedule.nextTrigger(overlap, before)?.toInstant())
+        assertEquals(SaveValidation.Result.Ok, SaveValidation.validateForSave(null, overlap, before))
+
+        // Between the first 01:30 (EDT) and the repeated wall-clock 01:30 (EST): the chosen
+        // instant has passed, so the guard rejects it rather than waiting for the second 01:30.
+        val between = ZonedDateTime.ofInstant(Instant.parse("2026-11-01T05:45:00Z"), zone)
+        assertEquals(SaveValidation.Result.PastOnce, SaveValidation.validateForSave(null, overlap, between))
+    }
+
+    @Test
+    fun d6StaleSnoozeIsIgnored() {
+        // A long-expired snooze on a past dated one-off: still rejected as past.
         val staleSnooze = datedOnce(LocalDate.of(2026, 1, 10)).copy(
             snoozedUntil = at(2026, 1, 11, 9, 0).toInstant().toEpochMilli(),
         )
         assertTrue(SaveValidation.validateForSave(null, staleSnooze, now) is SaveValidation.Result.PastOnce)
 
-        // A cancelled editor (no draft to save) is not a validation concern; nothing is written.
-        // validateForSave is only called with a concrete draft, so there is no path to reject here.
-        assertEquals(SaveValidation.Result.Ok, SaveValidation.validateForSave(null, datedOnce(LocalDate.of(2027, 5, 5)), now))
+        // A snooze still pending (10:20 today) must not stand in for the past date either: Save
+        // clears it, so the alarm would have nothing left to ring for.
+        val pendingSnooze = datedOnce(LocalDate.of(2026, 12, 22), h = 8, mi = 0).copy(
+            snoozedUntil = at(2026, 12, 22, 10, 20).toInstant().toEpochMilli(),
+        )
+        assertEquals(SaveValidation.Result.PastOnce, SaveValidation.validateForSave(pendingSnooze, pendingSnooze, now))
+        assertEquals(
+            "the list's switch-on check ignores a snooze too",
+            SaveValidation.Result.PastOnce,
+            SaveValidation.validateStored(pendingSnooze, now),
+        )
     }
 }

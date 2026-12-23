@@ -103,6 +103,17 @@ fun BigAlarmNavHost() {
                         }
                     }
                 },
+                // A refused switch-on: open the editor with its date picker on top, so Back from
+                // the picker lands in the editor where the new date is saved.
+                onEditDate = { id ->
+                    scope.launch {
+                        graph.repository.get(id)?.let { alarm ->
+                            EditDraft.start(alarm)
+                            navController.navigate(Routes.EDIT)
+                            navController.navigate(Routes.EDIT_ONCE_DATE)
+                        }
+                    }
+                },
                 onSettings = { navController.navigate(Routes.SETTINGS) },
             )
         }
@@ -112,6 +123,7 @@ fun BigAlarmNavHost() {
                 onTime = { navController.navigate(Routes.EDIT_TIME) },
                 onRepeat = { navController.navigate(Routes.EDIT_REPEAT) },
                 onSnooze = { navController.navigate(Routes.EDIT_SNOOZE) },
+                onOnceDate = { navController.navigate(Routes.EDIT_ONCE_DATE) },
                 onDone = { navController.popBackStack(Routes.ALARMS, inclusive = false) },
             )
         }

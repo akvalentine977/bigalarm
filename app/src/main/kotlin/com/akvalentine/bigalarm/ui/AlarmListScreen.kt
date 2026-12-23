@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -26,18 +28,34 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SplitSwitchButton
 import androidx.wear.compose.material3.Text
+import com.akvalentine.bigalarm.alarm.AlarmActions
 import com.akvalentine.bigalarm.alarm.RingingState
+import com.akvalentine.bigalarm.alarm.WriteResult
 import com.akvalentine.bigalarm.appGraph
 import com.akvalentine.bigalarm.core.Alarm
 import com.akvalentine.bigalarm.core.Format
+import com.akvalentine.bigalarm.data.AlarmRepository
 import kotlinx.coroutines.launch
 
+/**
+ * The alarm list. Switching on a one-off whose date has passed is refused: nothing is written, the
+ * switch stays off and that row says why, and tapping it opens [onEditDate] for that alarm.
+ * [repository] and [actions] are parameters so instrumented tests can supply their own.
+ */
 @Composable
-fun AlarmListScreen(onAdd: () -> Unit, onEdit: (Long) -> Unit, onSettings: () -> Unit) {
+fun AlarmListScreen(
+    onAdd: () -> Unit,
+    onEdit: (Long) -> Unit,
+    onEditDate: (Long) -> Unit,
+    onSettings: () -> Unit,
+    repository: AlarmRepository = LocalContext.current.appGraph.repository,
+    actions: AlarmActions = LocalContext.current.appGraph.actions,
+) {
     val context = LocalContext.current
-    val graph = context.appGraph
     val scope = rememberCoroutineScope()
-    val alarms by graph.repository.observeAll().collectAsState(initial = emptyList())
+    val alarms by remember(repository) { repository.observeAll() }.collectAsState(initial = emptyList())
+    // The alarm whose switch-on was last refused for a past date, if any.
+    var refusedId by remember { mutableStateOf<Long?>(null) }
     val ringing by RingingState.current.collectAsState()
     val is24h = remember { DateFormat.is24HourFormat(context) }
     val listState = rememberTransformingLazyColumnState()
@@ -72,11 +90,18 @@ fun AlarmListScreen(onAdd: () -> Unit, onEdit: (Long) -> Unit, onSettings: () ->
             }
 
             items(alarms, key = { it.id }) { alarm ->
+                val refused = refusedId == alarm.id
                 AlarmRow(
                     alarm = alarm,
                     is24h = is24h,
-                    onToggle = { enabled -> scope.launch { graph.actions.setEnabled(alarm.id, enabled) } },
-                    onClick = { onEdit(alarm.id) },
+                    refused = refused,
+                    onToggle = { enabled ->
+                        scope.launch {
+                            val result = actions.setEnabled(alarm.id, enabled)
+                            refusedId = if (result == WriteResult.PastDate) alarm.id else null
+                        }
+                    },
+                    onClick = { if (refused) onEditDate(alarm.id) else onEdit(alarm.id) },
                 )
             }
 
@@ -92,7 +117,7 @@ fun AlarmListScreen(onAdd: () -> Unit, onEdit: (Long) -> Unit, onSettings: () ->
 }
 
 @Composable
-private fun AlarmRow(alarm: Alarm, is24h: Boolean, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
+private fun AlarmRow(alarm: Alarm, is24h: Boolean, refused: Boolean, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
     val nameSize = NameText.listSize()
     val subtitle = buildString {
         append(Format.time(alarm.hour, alarm.minute, is24h))
@@ -117,7 +142,17 @@ private fun AlarmRow(alarm: Alarm, is24h: Boolean, onToggle: (Boolean) -> Unit, 
             )
         },
         secondaryLabel = {
-            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
+            if (refused) {
+                // Said in the row the user just touched, in the names' yellow, instead of a dialog.
+                Text(
+                    "Date has passed. Tap to choose a future date.",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 4,
+                )
+            } else {
+                Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
+            }
         },
     )
 }

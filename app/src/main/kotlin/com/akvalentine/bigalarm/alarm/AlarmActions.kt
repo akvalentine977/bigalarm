@@ -1,16 +1,54 @@
 package com.akvalentine.bigalarm.alarm
 
 import com.akvalentine.bigalarm.core.Alarm
+import com.akvalentine.bigalarm.core.SaveValidation
 import com.akvalentine.bigalarm.data.AlarmRepository
+import java.time.ZonedDateTime
 
-/** Every write to the alarm table goes through here so the system alarms always match the database. */
-class AlarmActions(private val repository: AlarmRepository, private val scheduler: AlarmScheduler) {
+/** Outcome of a user-facing store or switch-on through [AlarmActions]. */
+sealed interface WriteResult {
+    /** Written and system alarms re-registered; [id] is the alarm's row id. */
+    data class Saved(val id: Long) : WriteResult
 
-    suspend fun save(alarm: Alarm): Long {
-        // Editing an alarm clears any pending snooze; the new settings win.
-        val id = repository.upsert(alarm.copy(snoozedUntil = null))
+    /**
+     * Refused: the alarm is a one-off on a date and time that is not in the future. Nothing was
+     * written, cancelled or rescheduled; the caller keeps the user's work and asks for a new date.
+     */
+    data object PastDate : WriteResult
+}
+
+/**
+ * Every write to the alarm table goes through here so the system alarms always match the database.
+ *
+ * The user-facing writes that store or switch on an alarm ([save], [duplicate], [setEnabled] with
+ * true) are checked by [SaveValidation] against [clock] sampled at the moment of the write, and a
+ * refused one touches nothing. Bookkeeping after an alarm fires or is snoozed is not checked.
+ */
+class AlarmActions(
+    private val repository: AlarmRepository,
+    private val scheduler: SystemAlarms,
+    private val clock: () -> ZonedDateTime = ZonedDateTime::now,
+) {
+
+    /**
+     * Saves [edited], the editor's draft of [original] (null for a new alarm). The stored alarm is
+     * [SaveValidation.asStored]: a pending snooze is cleared (the new settings win) and a changed
+     * switched-off alarm turns on. A past dated one-off is refused with [WriteResult.PastDate].
+     */
+    suspend fun save(original: Alarm?, edited: Alarm): WriteResult =
+        store(SaveValidation.asStored(original, edited))
+
+    /** Stores a switched-on copy of [source] as a new alarm, under the same rule as [save]. */
+    suspend fun duplicate(source: Alarm): WriteResult =
+        store(source.copy(id = 0, createdAt = 0, enabled = true, snoozedUntil = null))
+
+    private suspend fun store(alarm: Alarm): WriteResult {
+        if (SaveValidation.validateStored(alarm, clock()) != SaveValidation.Result.Ok) {
+            return WriteResult.PastDate
+        }
+        val id = repository.upsert(alarm)
         scheduler.rescheduleAll()
-        return id
+        return WriteResult.Saved(id)
     }
 
     suspend fun delete(id: Long) {
@@ -19,11 +57,26 @@ class AlarmActions(private val repository: AlarmRepository, private val schedule
         scheduler.rescheduleAll()
     }
 
-    suspend fun setEnabled(id: Long, enabled: Boolean) {
+    /**
+     * Switches alarm [id] on or off (clearing any snooze). Switching off always succeeds. Switching
+     * on a one-off whose date and time have passed is refused with [WriteResult.PastDate]: the user
+     * has to choose a new date in the editor first.
+     */
+    suspend fun setEnabled(id: Long, enabled: Boolean): WriteResult {
+        if (enabled) {
+            val stored = repository.get(id)
+            // As the row will read after the switch: on, and (per AlarmDao.setEnabled) not snoozed.
+            val switchedOn = stored?.copy(enabled = true, snoozedUntil = null)
+            if (switchedOn != null && SaveValidation.validateStored(switchedOn, clock()) != SaveValidation.Result.Ok) {
+                return WriteResult.PastDate
+            }
+        }
         repository.setEnabled(id, enabled)
         scheduler.rescheduleAll()
+        return WriteResult.Saved(id)
     }
 
+    /** Snoozes a ringing alarm. Bookkeeping, not a user store, so it is never refused. */
     suspend fun snooze(id: Long, minutes: Int) {
         repository.setSnoozed(id, System.currentTimeMillis() + minutes * 60_000L)
         scheduler.rescheduleAll()

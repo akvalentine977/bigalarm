@@ -16,12 +16,12 @@ import java.time.ZonedDateTime
  * Registers every enabled alarm with [AlarmManager.setAlarmClock], which Android treats as the
  * highest-priority kind of alarm: delivery is never shifted and low-power modes are exited for it.
  */
-class AlarmScheduler(private val context: Context, private val repository: AlarmRepository) {
+class AlarmScheduler(private val context: Context, private val repository: AlarmRepository) : SystemAlarms {
 
     private val alarmManager: AlarmManager = context.getSystemService(AlarmManager::class.java)
 
     /** Recomputes and re-registers all alarms. Safe to call often; it is idempotent. */
-    suspend fun rescheduleAll() {
+    override suspend fun rescheduleAll() {
         val now = ZonedDateTime.now()
         for (alarm in repository.getAll()) {
             val next = Schedule.nextTrigger(alarm, now)
@@ -37,7 +37,7 @@ class AlarmScheduler(private val context: Context, private val repository: Alarm
         }
     }
 
-    fun cancel(alarmId: Long) {
+    override fun cancel(alarmId: Long) {
         alarmManager.cancel(fireIntent(alarmId))
     }
 

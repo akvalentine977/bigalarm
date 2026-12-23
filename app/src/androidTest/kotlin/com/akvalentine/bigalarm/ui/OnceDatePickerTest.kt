@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import com.akvalentine.bigalarm.core.Alarm
 import com.akvalentine.bigalarm.core.Repeat
 import com.akvalentine.bigalarm.core.RepeatType
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -31,11 +32,16 @@ import java.time.LocalDate
  * "Year, 2026"); the month wheel is labelled with the month name. Option indices are value-1, with
  * the year using the stable 1900-based offset (year - 1900). [OnceDateScreen] writes the confirmed
  * date back into [EditDraft] from its `onDatePicked`, so the test reads the draft to observe it.
+ * Those labels are English, so the screen runs [InEnglish] under [EnglishLocaleRule] whatever the
+ * device language, and the global [EditDraft] is cleared after each test.
  */
 class OnceDatePickerTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    @get:Rule
+    val english = EnglishLocaleRule()
 
     // Injected clock: the plan's "December 2026". A Jan 2026 draft is therefore in the past.
     private val clock = LocalDate.of(2026, 12, 22)
@@ -54,11 +60,16 @@ class OnceDatePickerTest {
         )
     }
 
+    @After
+    fun clearDraft() {
+        EditDraft.clear()
+    }
+
     // ---- D1: month first works; the past draft is not coerced, and the year can then be changed ----
 
     @Test
     fun d1PastDraftStaysSelectableMonthFirstThenYearChange() {
-        compose.setContent { OnceDateScreen(onDone = {}, today = clock) }
+        compose.setContent { InEnglish { OnceDateScreen(onDone = {}, today = clock) } }
         compose.waitForIdle()
 
         // Month first: the January draft must still be what the picker shows — not coerced to
@@ -103,7 +114,7 @@ class OnceDatePickerTest {
 
     @Test
     fun d1ReturningFromPickerKeepsJanuaryInDraft() {
-        compose.setContent { OnceDateScreen(onDone = {}, today = clock) }
+        compose.setContent { InEnglish { OnceDateScreen(onDone = {}, today = clock) } }
         compose.waitForIdle()
 
         // The draft still holds the past January date; opening the picker did not rewrite it.
