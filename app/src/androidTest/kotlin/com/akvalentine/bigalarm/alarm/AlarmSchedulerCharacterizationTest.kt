@@ -114,7 +114,7 @@ class AlarmSchedulerCharacterizationTest {
             ),
         )
 
-        runBlocking { AlarmActions(repository, scheduler).delete(first) }
+        runBlocking { AlarmActions(repository, scheduler, origin = { "test-origin" }).delete(first) }
         assertEquals("after deleting the first, the second is next", later, nextAlarmClockMillis(later))
         assertNotNull("the second is still registered", releasedFireIntent(second))
     }

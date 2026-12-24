@@ -57,7 +57,7 @@ class EditAlarmScreenTest {
     private val repository = AlarmRepository(db.alarmDao())
     private val now = ZonedDateTime.of(2026, 12, 22, 10, 15, 0, 0, ZoneId.systemDefault())
 
-    private fun actions(system: RecordingSystemAlarms) = AlarmActions(repository, system) { now }
+    private fun actions(system: RecordingSystemAlarms) = AlarmActions(repository, system, origin = { "test-origin" }) { now }
 
     private fun dentist(date: LocalDate, enabled: Boolean = true) = Alarm(
         name = "Dentist",

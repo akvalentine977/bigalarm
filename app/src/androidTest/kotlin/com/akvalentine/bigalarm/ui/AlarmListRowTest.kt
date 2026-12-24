@@ -69,7 +69,7 @@ class AlarmListRowTest {
                             onEditDate = {},
                             onSettings = {},
                             repository = repository,
-                            actions = AlarmActions(repository, system) { now },
+                            actions = AlarmActions(repository, system, origin = { "test-origin" }) { now },
                         )
                     }
                 }

@@ -11,15 +11,18 @@ import com.akvalentine.bigalarm.alarm.WatchAlarmIntents
 import com.akvalentine.bigalarm.data.AlarmBackupFile
 import com.akvalentine.bigalarm.data.AlarmDatabase
 import com.akvalentine.bigalarm.data.AlarmRepository
+import com.akvalentine.bigalarm.data.DeviceOrigin
 import com.akvalentine.bigalarm.data.Settings
 
 /** Hand-rolled dependency graph; small enough that a DI framework would be overkill. */
 class AppGraph(context: Context) {
     val settings = Settings(context)
-    val database = AlarmDatabase.build(context)
+    /** This install's origin id, recorded on every change the user makes here. */
+    val origin = DeviceOrigin.of(context)
+    val database = AlarmDatabase.build(context, origin)
     val repository = AlarmRepository(database.alarmDao())
     val scheduler = AlarmScheduler(repository, AlarmManagerExactAlarms(context, WatchAlarmIntents(context)))
-    val actions = AlarmActions(repository, scheduler)
+    val actions = AlarmActions(repository, scheduler, origin::id)
     /** The export file, in the app's own external files directory (looked up when used). */
     val backupFile = AlarmBackupFile { context.getExternalFilesDir(null) }
 }

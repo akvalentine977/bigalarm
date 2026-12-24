@@ -75,4 +75,18 @@ object Schedule {
     /** Epoch millis for [nextTrigger], for AlarmManager. */
     fun nextTriggerMillis(alarm: Alarm, now: ZonedDateTime = ZonedDateTime.now()): Long? =
         nextTrigger(alarm, now)?.toInstant()?.toEpochMilli()
+
+    /**
+     * The day ([LocalDate.toEpochDay]) an undated one-off that is switched on is for, when it is
+     * saved or switched on at [now]: the date of its next occurrence by [nextTrigger]'s rule, with
+     * any snooze ignored (a save or a switch clears it). Null for every other alarm: one with a
+     * date has its date, a repeating one has no single day, and a switched-off one has none.
+     *
+     * Only stored ([AlarmIdentity.pinnedEpochDay]); the alarm still rings by [nextTrigger].
+     */
+    fun pinnedDay(alarm: Alarm, now: ZonedDateTime): Long? {
+        val repeat = alarm.repeat
+        if (!alarm.enabled || repeat.type != RepeatType.ONCE || repeat.anchorEpochDay != null) return null
+        return nextTrigger(alarm.copy(snoozedUntil = null), now)?.toLocalDate()?.toEpochDay()
+    }
 }

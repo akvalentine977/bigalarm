@@ -67,9 +67,10 @@ fun ExportScreen(
     LaunchedEffect(Unit) {
         if (savedCount != null || failure != null) return@LaunchedEffect
         try {
-            val alarms = repository.getAll()
-            withContext(Dispatchers.IO) { backupFile.write(AlarmBackup.encode(alarms, System.currentTimeMillis())) }
-            savedCount = alarms.size
+            val stored = repository.getAllStored()
+            val text = AlarmBackup.encode(stored.map { it.alarm }, System.currentTimeMillis(), stored.map { it.identity.uuid })
+            withContext(Dispatchers.IO) { backupFile.write(text) }
+            savedCount = stored.size
         } catch (e: IOException) {
             failure = e.message ?: "unknown error"
         } catch (e: SecurityException) {
@@ -140,9 +141,19 @@ fun ImportScreen(
     var writing by remember(request) { mutableStateOf(false) }
     val offer = request.offer
 
-    // The preview only reads.
+    // The preview only reads. Uuids recorded as deleted change only which uuid an added alarm
+    // gets, not what is added, so the preview does not need them.
     LaunchedEffect(request) {
-        if (offer is ImportOffer.Ready) plan = ImportRule.plan(repository.getAll(), offer.alarms, clock())
+        if (offer is ImportOffer.Ready) {
+            val stored = repository.getAllStored()
+            plan = ImportRule.plan(
+                stored.map { it.alarm },
+                offer.alarms,
+                clock(),
+                incomingUuids = offer.uuids,
+                storedUuids = stored.mapTo(HashSet()) { it.identity.uuid },
+            )
+        }
     }
     LaunchedEffect(result) {
         if (result != null) {
@@ -191,7 +202,7 @@ fun ImportScreen(
                                         writing = true
                                         scope.launch {
                                             try {
-                                                result = actions.importAlarms(offer.alarms)
+                                                result = actions.importAlarms(offer.alarms, offer.uuids)
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (e: Exception) {

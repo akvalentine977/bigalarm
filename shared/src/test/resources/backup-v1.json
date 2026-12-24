@@ -1,0 +1,13 @@
+{
+  "format": "bigalarm-alarms",
+  "version": 1,
+  "exportedAt": 1798099200000,
+  "alarms": [
+    {"name": "Feed the cat", "hour": 6, "minute": 45, "enabled": true, "repeatType": "DAILY", "daysMask": 0, "intervalDays": 2, "anchorEpochDay": null, "vibrate": true, "sound": false, "snoozedUntil": null, "createdAt": 1795000000001, "snoozeMinutes": null, "ringUntilDismissed": false},
+    {"name": "Gym \"legs\" day", "hour": 17, "minute": 30, "enabled": true, "repeatType": "WEEKLY", "daysMask": 21, "intervalDays": 2, "anchorEpochDay": null, "vibrate": false, "sound": true, "snoozedUntil": null, "createdAt": 1795000000002, "snoozeMinutes": 5, "ringUntilDismissed": true},
+    {"name": "Water the ferns", "hour": 8, "minute": 0, "enabled": true, "repeatType": "EVERY_N_DAYS", "daysMask": 0, "intervalDays": 3, "anchorEpochDay": 20800, "vibrate": true, "sound": false, "snoozedUntil": null, "createdAt": 1795000000003, "snoozeMinutes": null, "ringUntilDismissed": false},
+    {"name": "Library book due", "hour": 9, "minute": 15, "enabled": true, "repeatType": "ONCE", "daysMask": 0, "intervalDays": 2, "anchorEpochDay": 22000, "vibrate": true, "sound": false, "snoozedUntil": null, "createdAt": 1795000000004, "snoozeMinutes": null, "ringUntilDismissed": false},
+    {"name": "Nap ☕", "hour": 14, "minute": 0, "enabled": false, "repeatType": "ONCE", "daysMask": 0, "intervalDays": 2, "anchorEpochDay": null, "vibrate": true, "sound": false, "snoozedUntil": null, "createdAt": 1795000000005, "snoozeMinutes": null, "ringUntilDismissed": false},
+    {"name": "", "hour": 5, "minute": 0, "enabled": false, "repeatType": "DAILY", "daysMask": 0, "intervalDays": 2, "anchorEpochDay": null, "vibrate": true, "sound": false, "snoozedUntil": 1798000000000, "createdAt": 1795000000006, "snoozeMinutes": 9, "ringUntilDismissed": false}
+  ]
+}

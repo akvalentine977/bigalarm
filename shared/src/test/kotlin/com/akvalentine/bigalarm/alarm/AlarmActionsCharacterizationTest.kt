@@ -1,6 +1,7 @@
 package com.akvalentine.bigalarm.alarm
 
 import com.akvalentine.bigalarm.core.Alarm
+import com.akvalentine.bigalarm.core.AlarmIdentity
 import com.akvalentine.bigalarm.core.Repeat
 import com.akvalentine.bigalarm.core.RepeatType
 import com.akvalentine.bigalarm.data.AlarmEntity
@@ -29,12 +30,18 @@ class AlarmActionsCharacterizationTest {
     /** Writes and system-alarm calls land in the same list, so their order is visible. */
     private val events: MutableList<String> = dao.writes
     private val system = SequencedSystemAlarms(events)
-    private val actions = AlarmActions(AlarmRepository(dao), system) { now }
+    private val actions = AlarmActions(AlarmRepository(dao), system, origin = { TEST_ORIGIN }) { now }
 
+    private var seeded = 0
+
+    /** Puts [alarm] in the table as if stored earlier, with an identity of its own. */
     private fun stored(alarm: Alarm): Alarm {
-        val id = dao.seed(AlarmEntity.from(alarm.copy(createdAt = 1)))
+        val uuid = "5eed0000-0000-4000-8000-" + (++seeded).toString().padStart(12, '0')
+        val id = dao.seed(AlarmEntity.from(alarm.copy(createdAt = 1), AlarmIdentity(uuid, 1, 1, TEST_ORIGIN, null)))
         return dao.row(id)!!.toAlarm()
     }
+
+    private fun uuidOf(alarm: Alarm): String = dao.row(alarm.id)!!.uuid
 
     private val daily = Alarm(name = "Walk", hour = 7, minute = 30, repeat = Repeat(RepeatType.DAILY))
     private val snoozeMillis = ZonedDateTime.of(2026, 12, 22, 10, 25, 0, 0, zone).toInstant().toEpochMilli()
@@ -73,7 +80,9 @@ class AlarmActionsCharacterizationTest {
         val alarm = stored(daily.copy(snoozedUntil = snoozeMillis))
         val result = actions.setEnabled(alarm.id, false)
         assertEquals("result", WriteResult.Saved(alarm.id), result)
-        assertEquals("sequence", listOf("setEnabled ${alarm.id} false", "rescheduleAll"), events)
+        // Plan milestone 3, item 2: an explicit enable or disable is a user change (new revision and
+        // generation), so the switch is written by setEnabledByUser, no longer by setEnabled.
+        assertEquals("sequence", listOf("setEnabledByUser ${alarm.id} false", "rescheduleAll"), events)
         assertNull("switching off clears the snooze", dao.row(alarm.id)!!.snoozedUntil)
     }
 
@@ -81,15 +90,18 @@ class AlarmActionsCharacterizationTest {
     fun switchOnOfAFutureAlarmWritesTheFlagThenReschedules() = runTest {
         val alarm = stored(daily.copy(enabled = false))
         assertEquals("result", WriteResult.Saved(alarm.id), actions.setEnabled(alarm.id, true))
-        assertEquals("sequence", listOf("setEnabled ${alarm.id} true", "rescheduleAll"), events)
+        assertEquals("sequence", listOf("setEnabledByUser ${alarm.id} true", "rescheduleAll"), events)
     }
 
     @Test
     fun deleteCancelsExactlyThatAlarmThenDeletesItThenReschedulesTheRest() = runTest {
         val keep = stored(daily.copy(name = "Keep"))
         val gone = stored(daily.copy(name = "Gone"))
+        val goneUuid = uuidOf(gone)
         actions.delete(gone.id)
-        assertEquals("sequence", listOf("cancel ${gone.id}", "delete ${gone.id}", "rescheduleAll"), events)
+        // Plan milestone 3, item 1: deletion tombstones. The tombstone is written just before the
+        // delete, in the same transaction (AlarmIdentityTest checks that).
+        assertEquals("sequence", listOf("cancel ${gone.id}", "tombstone $goneUuid", "delete ${gone.id}", "rescheduleAll"), events)
         assertEquals("cancelled ids", listOf(gone.id), system.cancelled)
         assertEquals("the other alarm is untouched", keep, dao.row(keep.id)!!.toAlarm())
     }
@@ -126,7 +138,7 @@ class AlarmActionsCharacterizationTest {
         actions.setEnabled(1, false)
         assertEquals(
             "sequence",
-            listOf("upsert 0", "rescheduleAll", "setEnabled 1 false", "rescheduleAll"),
+            listOf("upsert 0", "rescheduleAll", "setEnabledByUser 1 false", "rescheduleAll"),
             events,
         )
     }

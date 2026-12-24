@@ -1,10 +1,13 @@
 package com.akvalentine.bigalarm.alarm
 
 import com.akvalentine.bigalarm.core.Alarm
+import com.akvalentine.bigalarm.core.AlarmIdentity
 import com.akvalentine.bigalarm.core.ImportRule
 import com.akvalentine.bigalarm.core.SaveValidation
+import com.akvalentine.bigalarm.core.Schedule
 import com.akvalentine.bigalarm.data.AlarmRepository
 import java.time.ZonedDateTime
+import java.util.UUID
 
 /** Outcome of a user-facing store or switch-on through [AlarmActions]. */
 sealed interface WriteResult {
@@ -31,10 +34,19 @@ data class ImportResult(val added: Int, val alreadyPresent: Int)
  * true) are checked by [SaveValidation] against [clock] sampled at the moment of the write, and a
  * refused one touches nothing. Bookkeeping after an alarm fires or is snoozed is not checked.
  * An import ([importAlarms]) only adds, and stores a past one-off switched off rather than refusing.
+ *
+ * This is also where an alarm's identity ([AlarmIdentity]) is kept up to date. A new alarm, a
+ * Duplicate and an imported alarm without a usable uuid get a new one from [newUuid]. Every user
+ * change ([save] that changes something, [setEnabled]) raises the revision, starts a new generation,
+ * records [origin] (this install) and pins an undated one-off that is on to its day; a [save] that
+ * changes nothing writes nothing. A [delete] leaves a tombstone. [snooze] and the bookkeeping writes
+ * elsewhere (the scheduler, the ringing service) leave the identity as it is.
  */
 class AlarmActions(
     private val repository: AlarmRepository,
     private val scheduler: SystemAlarms,
+    private val origin: () -> String,
+    private val newUuid: () -> String = { UUID.randomUUID().toString() },
     private val clock: () -> ZonedDateTime = ZonedDateTime::now,
 ) {
 
@@ -42,44 +54,53 @@ class AlarmActions(
      * Saves [edited], the editor's draft of [original] (null for a new alarm). The stored alarm is
      * [SaveValidation.asStored]: a pending snooze is cleared (the new settings win) and a changed
      * switched-off alarm turns on. A past dated one-off is refused with [WriteResult.PastDate].
+     * When that is exactly the alarm as it is stored now, nothing is written or rescheduled.
      */
     suspend fun save(original: Alarm?, edited: Alarm): WriteResult =
         store(SaveValidation.asStored(original, edited))
 
-    /** Stores a switched-on copy of [source] as a new alarm, under the same rule as [save]. */
+    /** Stores a switched-on copy of [source] as a new alarm, with a new uuid, under the same rule as [save]. */
     suspend fun duplicate(source: Alarm): WriteResult =
         store(source.copy(id = 0, createdAt = 0, enabled = true, snoozedUntil = null))
 
     private suspend fun store(alarm: Alarm): WriteResult {
-        if (SaveValidation.validateStored(alarm, clock()) != SaveValidation.Result.Ok) {
+        val now = clock()
+        if (SaveValidation.validateStored(alarm, now) != SaveValidation.Result.Ok) {
             return WriteResult.PastDate
         }
-        val id = repository.upsert(alarm)
+        val current = if (alarm.id != 0L) repository.getStored(alarm.id) else null
+        // Plan milestone 3, item 2: unchanged saves are no-ops.
+        if (current != null && current.alarm == alarm) return WriteResult.Saved(alarm.id)
+        val pin = Schedule.pinnedDay(alarm, now)
+        val identity = current?.identity?.takeIf { it.uuid.isNotEmpty() }?.changed(origin(), pin)
+            ?: AlarmIdentity.first(newUuid(), origin(), pin)
+        val id = repository.store(alarm, identity)
         scheduler.rescheduleAll()
         return WriteResult.Saved(id)
     }
 
+    /** Deletes alarm [id] and, in the same transaction, records its uuid as deleted. */
     suspend fun delete(id: Long) {
         scheduler.cancel(id)
-        repository.delete(id)
+        repository.delete(id, deletedAt = clock().toInstant().toEpochMilli(), origin = origin())
         scheduler.rescheduleAll()
     }
 
     /**
      * Switches alarm [id] on or off (clearing any snooze). Switching off always succeeds. Switching
      * on a one-off whose date and time have passed is refused with [WriteResult.PastDate]: the user
-     * has to choose a new date in the editor first.
+     * has to choose a new date in the editor first. Either way it is a user change to the identity.
      */
     suspend fun setEnabled(id: Long, enabled: Boolean): WriteResult {
-        if (enabled) {
-            val stored = repository.get(id)
-            // As the row will read after the switch: on, and (per AlarmDao.setEnabled) not snoozed.
-            val switchedOn = stored?.copy(enabled = true, snoozedUntil = null)
-            if (switchedOn != null && SaveValidation.validateStored(switchedOn, clock()) != SaveValidation.Result.Ok) {
-                return WriteResult.PastDate
-            }
+        val stored = repository.get(id)
+        // As the row will read after the switch: on or off, and (per AlarmDao) not snoozed.
+        val switched = stored?.copy(enabled = enabled, snoozedUntil = null)
+        val now = if (enabled) clock() else null
+        if (now != null && switched != null && SaveValidation.validateStored(switched, now) != SaveValidation.Result.Ok) {
+            return WriteResult.PastDate
         }
-        repository.setEnabled(id, enabled)
+        val pin = if (now != null && switched != null) Schedule.pinnedDay(switched, now) else null
+        repository.setEnabledByUser(id, enabled, origin(), pin)
         scheduler.rescheduleAll()
         return WriteResult.Saved(id)
     }
@@ -89,11 +110,27 @@ class AlarmActions(
      * table as it is now and [clock] read once: never updates or deletes a stored alarm, stores a
      * past one-off switched off instead of refusing the import, and re-registers the system alarms
      * once if anything was added (none otherwise). Only called after the user confirmed on screen.
+     *
+     * [uuids] are the alarms' uuids from the file (null where it has none). An alarm whose uuid is
+     * already stored is skipped like an equivalent one; an added alarm keeps its uuid unless that
+     * uuid was deleted here, and otherwise gets a new one. Each added alarm is a new definition on
+     * this install: revision 1, generation 1, this origin.
      */
-    suspend fun importAlarms(incoming: List<Alarm>): ImportResult {
-        val plan = ImportRule.plan(repository.getAll(), incoming, clock())
+    suspend fun importAlarms(incoming: List<Alarm>, uuids: List<String?> = incoming.map { null }): ImportResult {
+        val stored = repository.getAllStored()
+        val now = clock()
+        val plan = ImportRule.plan(
+            stored.map { it.alarm },
+            incoming,
+            now,
+            incomingUuids = uuids,
+            storedUuids = stored.mapTo(HashSet()) { it.identity.uuid },
+            deletedUuids = repository.tombstones().mapTo(HashSet()) { it.uuid },
+        )
         try {
-            for (alarm in plan.toAdd) repository.upsert(alarm)
+            for ((alarm, uuid) in plan.toAdd.zip(plan.uuids)) {
+                repository.store(alarm, AlarmIdentity.first(uuid ?: newUuid(), origin(), Schedule.pinnedDay(alarm, now)))
+            }
         } finally {
             // Even if a write failed part-way, what was added is registered. Importing the same
             // file again adds only what is still missing.

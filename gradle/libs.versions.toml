@@ -41,6 +41,8 @@ navigation-compose = { group = "androidx.navigation", name = "navigation-compose
 
 room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
+# Test only: MigrationTestHelper, which builds old schema versions from shared/schemas.
+room-testing = { group = "androidx.room", name = "room-testing", version.ref = "room" }
 
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 

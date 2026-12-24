@@ -34,7 +34,7 @@ class AlarmSchedulerTest {
     private val repository = AlarmRepository(dao)
     private val exact = FakeExactAlarms()
     private val scheduler = AlarmScheduler(repository, exact) { now }
-    private val actions = AlarmActions(repository, scheduler) { now }
+    private val actions = AlarmActions(repository, scheduler, origin = { TEST_ORIGIN }) { now }
 
     private fun at(y: Int, mo: Int, d: Int, h: Int, mi: Int) = ZonedDateTime.of(y, mo, d, h, mi, 0, 0, zone)
 

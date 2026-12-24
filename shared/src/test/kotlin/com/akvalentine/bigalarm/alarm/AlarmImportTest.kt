@@ -32,7 +32,7 @@ class AlarmImportTest {
     /** Writes and system-alarm calls land in the same list, so their order is visible. */
     private val events: MutableList<String> = dao.writes
     private val system = SequencedSystemAlarms(events)
-    private val actions = AlarmActions(AlarmRepository(dao), system) { now }
+    private val actions = AlarmActions(AlarmRepository(dao), system, origin = { TEST_ORIGIN }) { now }
 
     private fun millis(t: ZonedDateTime) = t.toInstant().toEpochMilli()
 

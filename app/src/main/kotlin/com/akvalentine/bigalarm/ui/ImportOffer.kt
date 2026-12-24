@@ -9,8 +9,11 @@ import java.util.Base64
 
 /** What the import confirmation screen is asked to show. Nothing is written by making one. */
 sealed interface ImportOffer {
-    /** A whole, valid backup; the screen works out what of it would be added. */
-    data class Ready(val alarms: List<Alarm>) : ImportOffer
+    /**
+     * A whole, valid backup; the screen works out what of it would be added. [uuids] holds each
+     * alarm's identity from the file, or null where the file has none.
+     */
+    data class Ready(val alarms: List<Alarm>, val uuids: List<String?> = alarms.map { null }) : ImportOffer
 
     /** No backup, or one that was refused; [message] says why, in plain words. */
     data class Refused(val message: String) : ImportOffer
@@ -71,7 +74,7 @@ object ImportOffers {
 
     private fun fromJson(text: String): ImportOffer =
         when (val decoded = AlarmBackup.decode(text)) {
-            is AlarmBackup.Decoded.Ok -> ImportOffer.Ready(decoded.alarms)
+            is AlarmBackup.Decoded.Ok -> ImportOffer.Ready(decoded.alarms, decoded.uuids)
             is AlarmBackup.Decoded.Refused -> ImportOffer.Refused(
                 when (decoded.reason) {
                     AlarmBackup.Reason.NOT_JSON, AlarmBackup.Reason.WRONG_FORMAT -> "This is not a Big Alarm backup. $UNCHANGED"

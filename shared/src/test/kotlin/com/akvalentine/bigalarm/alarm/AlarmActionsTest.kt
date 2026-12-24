@@ -30,7 +30,7 @@ class AlarmActionsTest {
 
     private val dao = FakeAlarmDao()
     private val system = RecordingSystemAlarms()
-    private val actions = AlarmActions(AlarmRepository(dao), system) { now }
+    private val actions = AlarmActions(AlarmRepository(dao), system, origin = { TEST_ORIGIN }) { now }
 
     private fun datedOnce(date: LocalDate, h: Int = 8, mi: Int = 0, enabled: Boolean = true, id: Long = 0) =
         Alarm(
@@ -164,7 +164,8 @@ class AlarmActionsTest {
         val stillOn = stored(datedOnce(LocalDate.of(2026, 1, 11), enabled = true))
         assertTrue("switch-off is never refused", actions.setEnabled(stillOn.id, false) is WriteResult.Saved)
         assertFalse("row is off", dao.row(stillOn.id)!!.enabled)
-        assertEquals("writes", listOf("setEnabled ${stillOn.id} false"), dao.writes)
+        // Plan milestone 3, item 2: the list's switch is a user change; see AlarmActionsCharacterizationTest.
+        assertEquals("writes", listOf("setEnabledByUser ${stillOn.id} false"), dao.writes)
     }
 
     @Test

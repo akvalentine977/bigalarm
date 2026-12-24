@@ -47,7 +47,9 @@ anything else, including any debug build, is refused with `INSTALL_FAILED_UPDATE
 only way past that error is an uninstall. Never uninstall, and never run `installDebug`, without
 the owner agreeing to lose their alarms. For the same reason a change to the database schema needs
 a Room migration: none is destructive by design, so a missing one crashes the app on start rather
-than wiping data.
+than wiping data. Every schema version is checked in under `shared/schemas/`; a new version needs
+its migration tested from there (`shared`'s `AlarmMigrationTest`) before it goes anywhere near
+the watch.
 
 ## What this is and who it is for
 
@@ -70,8 +72,15 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
   are readable in yellow. The README's Status section is the full record.
 - **Accepted as they are.** Voice control does not work on this watch. The notification card comes
   out yellowish but its Dismiss and Snooze buttons stay gray. The owner has said to leave both.
-- **Not on the watch.** The split of the code into `shared`, `app` and `phone` modules (plan
-  milestone 2). No build of it has been on the watch.
+- **Not on the watch: the split into three modules** (plan milestone 2). No build of it has been
+  on the watch.
+- **Not on the watch, and not to be installed: database version 3** (plan milestone 3, first
+  part: every alarm gets a uuid, revision, generation and origin, deletions are recorded). It is
+  tested on a Wear OS 6 emulator only, including an in-place update of the release build of
+  `96c21f0`. Version 3 is not final until the second part of milestone 3 (occurrences and
+  ringing) has landed, and must not reach a real device before then: the migration runs once on
+  the owner's alarms and a downgrade does not undo it. The owner's version-1 export is the way
+  back if it ever misbehaves there. The schemas of versions 1 to 3 are in `shared/schemas/`.
 - **Not on the watch: export and import.** Settings can export every alarm to a JSON file and
   import it back, adding only missing alarms after an on-screen confirmation; the file can be
   read with `adb shell cat` and handed back through an extra of the launcher activity. Tested on a
@@ -100,10 +109,12 @@ in a few words. That has consequences you can now undo.
 - A build gets an annotated tag `watch-ok-YYYY-MM-DD` only after the owner says it works on the
   watch. The tag message says what was confirmed.
 - Before pushing, `./gradlew :app:assembleRelease :shared:testDebugUnitTest :app:lintDebug
-  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 109
-  unit tests in `shared` and 12 in `app` (`./gradlew :app:testDebugUnitTest`). Lint reports no errors. The warnings of `app` are all about newer
-  versions being available, which is expected, see below; `phone` adds two more: its target SDK
-  is not the newest, and one library's own lint checks are skipped.
+  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 151
+  unit tests in `shared` and 12 in `app` (`./gradlew :app:testDebugUnitTest`), and, on an
+  emulator only, 14 instrumented tests in `shared` (`./gradlew :shared:connectedDebugAndroidTest`:
+  the database migrations) and 28 in `app`. Lint reports no errors. The warnings of `app` are all
+  about newer versions being available, which is expected, see below; `phone` adds two more: its
+  target SDK is not the newest, and one library's own lint checks are skipped.
 - Keep the README's Status section truthful. It separates what has been confirmed on the watch from
   what has merely been built, and it is updated whenever the owner reports a result.
 - Do what was asked and stop there. Features are added when the owner asks for them.

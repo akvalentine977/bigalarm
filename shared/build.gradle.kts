@@ -12,12 +12,26 @@ android {
 
     defaultConfig {
         minSdk = 34
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // The migration tests build each released schema version from the checked-in JSON.
+    sourceSets {
+        getByName("androidTest") {
+            assets.directories.add(file("schemas").path)
+        }
+    }
+}
+
+// Room writes the schema of each database version as JSON into schemas/, which is checked in, so
+// a migration is tested against exactly the schema an installed app has.
+ksp {
+    arg("room.schemaLocation", file("schemas").path)
 }
 
 dependencies {
@@ -28,4 +42,8 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+
+    androidTestImplementation(libs.room.testing)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }

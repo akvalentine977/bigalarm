@@ -10,9 +10,15 @@ package com.akvalentine.bigalarm.core
  * field of [Alarm] and [Repeat] except the row id. The repeat is written flat, its type by name
  * (`repeatType`), never by ordinal. One alarm per line, so the file can be read and diffed as text.
  *
+ * An alarm may also carry its identity's `uuid` ([AlarmIdentity]), last on its line; the app's
+ * export writes it for every alarm, so a restore keeps each alarm's identity. It is optional and
+ * the format is still version 1: files written before it are read as they always were, and the
+ * build of the app before it, which ignores keys it does not know, still reads files that have it.
+ *
  * Decoding is all or nothing: a file that is not JSON, not this format, from a newer version, or
  * has a field missing or out of range is refused as a whole with a [Reason] and a detail, and no
- * alarm of it is returned. Keys this reader does not know are ignored.
+ * alarm of it is returned. So is a malformed uuid, or one that two alarms share. Keys this reader
+ * does not know are ignored.
  */
 object AlarmBackup {
     const val FORMAT = "bigalarm-alarms"
@@ -35,8 +41,16 @@ object AlarmBackup {
 
     /** Typed outcome of [decode]. */
     sealed interface Decoded {
-        /** The whole file was valid; [alarms] are in file order with id 0. */
-        data class Ok(val alarms: List<Alarm>, val version: Int, val exportedAt: Long) : Decoded
+        /**
+         * The whole file was valid; [alarms] are in file order with id 0, and [uuids] holds each
+         * one's uuid, or null where the file has none.
+         */
+        data class Ok(
+            val alarms: List<Alarm>,
+            val version: Int,
+            val exportedAt: Long,
+            val uuids: List<String?> = alarms.map { null },
+        ) : Decoded
 
         /** Nothing of the file may be used. */
         data class Refused(val reason: Reason, val detail: String) : Decoded
@@ -58,23 +72,30 @@ object AlarmBackup {
     private const val SNOOZE_MINUTES = "snoozeMinutes"
     private const val RING_UNTIL_DISMISSED = "ringUntilDismissed"
 
-    /** [alarms] as a backup made at [exportedAt] (epoch millis). Row ids are not written. */
-    fun encode(alarms: List<Alarm>, exportedAt: Long): String = buildString {
+    // Not a field of Alarm: the identity's uuid, optional. AlarmBackupIdentityTest checks it.
+    private const val UUID = "uuid"
+
+    /**
+     * [alarms] as a backup made at [exportedAt] (epoch millis). Row ids are not written. [uuids]
+     * gives each alarm's uuid, written where it is not null.
+     */
+    fun encode(alarms: List<Alarm>, exportedAt: Long, uuids: List<String?> = alarms.map { null }): String = buildString {
+        require(uuids.size == alarms.size) { "${uuids.size} uuids for ${alarms.size} alarms" }
         append("{\n")
         append("  \"format\": ").append(Json.quote(FORMAT)).append(",\n")
         append("  \"version\": ").append(VERSION).append(",\n")
         append("  \"exportedAt\": ").append(exportedAt).append(",\n")
         append("  \"alarms\": [\n")
         alarms.forEachIndexed { i, alarm ->
-            append("    ").append(encodeAlarm(alarm))
+            append("    ").append(encodeAlarm(alarm, uuids[i]))
             append(if (i < alarms.lastIndex) ",\n" else "\n")
         }
         append("  ]\n")
         append("}\n")
     }
 
-    private fun encodeAlarm(alarm: Alarm): String {
-        val members = listOf(
+    private fun encodeAlarm(alarm: Alarm, uuid: String?): String {
+        val members = listOfNotNull(
             NAME to Json.quote(alarm.name),
             HOUR to alarm.hour.toString(),
             MINUTE to alarm.minute.toString(),
@@ -89,6 +110,7 @@ object AlarmBackup {
             CREATED_AT to alarm.createdAt.toString(),
             SNOOZE_MINUTES to alarm.snoozeMinutes.toString(),
             RING_UNTIL_DISMISSED to alarm.ringUntilDismissed.toString(),
+            uuid?.let { UUID to Json.quote(it) },
         )
         // A null Long or Int prints as "null", which is the JSON for it.
         return members.joinToString(", ", "{", "}") { (key, value) -> "${Json.quote(key)}: $value" }
@@ -114,11 +136,20 @@ object AlarmBackup {
             }
             val exportedAt = top.long("exportedAt")
             val list = root["alarms"] as? List<*> ?: throw BadField("the file: alarms is ${describe(root, "alarms")}, not a list")
-            val alarms = list.mapIndexed { i, item ->
+            val alarms = mutableListOf<Alarm>()
+            val uuids = mutableListOf<String?>()
+            val firstWith = HashMap<String, Int>()
+            list.forEachIndexed { i, item ->
                 val where = "alarm ${i + 1}"
-                decodeAlarm(Fields(item as? Map<*, *> ?: throw BadField("$where is not an object"), where))
+                val fields = Fields(item as? Map<*, *> ?: throw BadField("$where is not an object"), where)
+                alarms += decodeAlarm(fields)
+                val uuid = decodeUuid(fields)
+                if (uuid != null) {
+                    firstWith.putIfAbsent(uuid, i + 1)?.let { throw BadField("$where: $UUID $uuid is also alarm $it's") }
+                }
+                uuids += uuid
             }
-            Decoded.Ok(alarms, version, exportedAt)
+            Decoded.Ok(alarms, version, exportedAt, uuids)
         } catch (e: BadField) {
             Decoded.Refused(Reason.BAD_FIELD, e.message!!)
         }
@@ -148,6 +179,13 @@ object AlarmBackup {
         )
     }
 
+    /** The alarm's uuid: absent or null is none; anything else must be a uuid as this app writes them. */
+    private fun decodeUuid(f: Fields): String? {
+        val uuid = f.optionalString(UUID) ?: return null
+        if (!AlarmIdentity.isUuid(uuid)) throw BadField("${f.where}: $UUID ${Json.quote(uuid)} is not a uuid in lowercase 8-4-4-4-12 form")
+        return uuid
+    }
+
     private class BadField(message: String) : Exception(message)
 
     private fun describe(obj: Map<*, *>, key: String): String = when {
@@ -174,6 +212,9 @@ object AlarmBackup {
             throw BadField("$where: $key is ${describe(obj, key)}, not $wanted")
 
         fun string(key: String): String = present(key) as? String ?: wrong(key, "text")
+
+        /** Absent or null is null; otherwise it must be text. */
+        fun optionalString(key: String): String? = if (obj[key] == null) null else string(key)
 
         fun boolean(key: String): Boolean = present(key) as? Boolean ?: wrong(key, "true or false")
 

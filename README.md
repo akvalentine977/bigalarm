@@ -55,13 +55,17 @@ Verified so far:
 - `./gradlew :app:assembleDebug` succeeds with AGP 9.5.0, Gradle 9.6.0, the Kotlin 2.2.10 that AGP
   bundles, KSP 2.3.13 and compileSdk 37, with no Kotlin warnings. It produces
   `app/build/outputs/apk/debug/app-debug.apk`.
-- 109 JVM unit tests pass via `./gradlew :shared:testDebugUnitTest`: the pure-Kotlin core (`core/`
+- 151 JVM unit tests pass via `./gradlew :shared:testDebugUnitTest`: the pure-Kotlin core (`core/`
   package: model, schedule computation, formatting, the Save-time date check, the backup format
   and the import rule), the date guard in `AlarmActions`, and what `AlarmActions` and
   `AlarmScheduler` write, cancel and register for each action, including an import, run against
-  in-memory stand-ins for the database and for AlarmManager. 12 more pass via
+  in-memory stand-ins for the database and for AlarmManager; and each alarm's identity through
+  every write (see "Alarm identity" below). 12 more pass via
   `./gradlew :app:testDebugUnitTest`: the export file on disk and what an import is offered from
   the file or from an intent's extras. The phone module has no JVM tests.
+- 14 instrumented tests in `shared` pass via `./gradlew :shared:connectedDebugAndroidTest` on a
+  Wear OS 6 (API 36) **emulator only**: the database migrations from versions 1 and 2 to version
+  3, built from the schemas in `shared/schemas/`, and the identity writes on real SQLite.
 - 28 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
   **emulator only**: the one-off date picker keeps a past date selectable, the editor and list
   refuse a one-off whose date has passed, a list row gives the name its whole first line with
@@ -77,6 +81,16 @@ Verified so far:
 of the split has been on the watch. Its merged release manifest and Room schema were compared
 with those of the installed build and came out the same, which is what an in-place update needs,
 but that is a check of the build, not of the watch.
+
+**Not on the watch, and not to be installed yet: database version 3 (alarm identity).** The
+database is now at schema version 3, which gives every alarm a stable identity (see "Alarm
+identity" below). Version 3 is **not final**: the second part of plan milestone 3 (occurrences
+and ringing) may still add to it, and a watch whose database had been migrated to an unfinished
+version 3 would not match the final one, so no build with it may go on a real device before that
+part has landed. Tried on a Wear OS 6 emulator only: the release build of `96c21f0` with ten
+alarms in it was updated in place by a release build of version 3; the registered alarm times were
+the same before and after, without opening the app and after opening it, nothing crashed, and an
+export afterwards held the same alarms, field for field, each with its own uuid.
 
 Confirmed on the watch by the owner on 23 Dec 2026: a one-off alarm whose date and
 time have passed can no longer be saved, duplicated or switched on. Save and Duplicate keep the
@@ -161,6 +175,15 @@ Run the unit tests (they live in the `shared` module, with the code they test):
 ```bash
 ./gradlew :shared:testDebugUnitTest
 ```
+
+The database migration tests need an emulator or a disposable test device, never the watch:
+Gradle installs its test apps on every connected device.
+
+```bash
+./gradlew :shared:connectedDebugAndroidTest
+```
+
+Their results are in `shared/build/outputs/androidTest-results/connected/debug/`.
 
 The debug APK ends up at `app/build/outputs/apk/debug/app-debug.apk`. Debug builds are fine for a
 first look but noticeably sluggish on the watch; use a release build for daily wear.
@@ -255,10 +278,12 @@ Settings, at the end of the list, has two rows:
 
 An import only ever adds. An alarm is skipped when one with the same name, time, repeat, vibrate,
 sound, snooze length and ring-until-dismissed setting is already stored, even if the stored one
-is switched off; nothing stored is changed or deleted, so importing the same file twice adds
-nothing the second time. An added alarm keeps its on/off state, except that a one-off whose date
-and time have passed arrives switched off. A file that is not a whole, valid backup is refused as
-a whole and nothing is written.
+is switched off, or when one with the same identity (uuid, see "Alarm identity") is stored, even
+if it has been changed since; nothing stored is changed or deleted, so importing the same file
+twice adds nothing the second time. An added alarm keeps its on/off state, except that a one-off
+whose date and time have passed arrives switched off. It keeps its uuid from the file too, unless
+an alarm with that uuid was deleted on the watch: then it comes back as a new alarm with a new
+uuid. A file that is not a whole, valid backup is refused as a whole and nothing is written.
 
 To copy the file off the watch (on the emulator, `adb shell` could list and read the file the
 app wrote, without `run-as`: the folder belongs to the app with the group `ext_data_rw`, which the
@@ -284,8 +309,31 @@ reopening or recreating the app does not ask again.
 
 The file is plain JSON: a `format` name (`bigalarm-alarms`), a `version` (1), `exportedAt` (epoch
 milliseconds) and `alarms`, one object per line with every field of an alarm except its row id.
-The repeat type is written by name. `core/AlarmBackup.kt` (in `shared`) reads and writes it, and
+The repeat type is written by name. Since database version 3 each alarm also carries its `uuid`,
+last on its line. The format is still version 1: a file without uuids (such as one exported by the
+build on the watch) is read as before, and the builds before version 3 ignore the key, so they can
+read a new file too. `core/AlarmBackup.kt` (in `shared`) reads and writes it, and
 `core/ImportRule.kt` decides what an import adds.
+
+## Alarm identity
+
+**Emulator only, database version 3, not final and not on the watch.**
+
+Every alarm has an identity besides its row id (`core/AlarmIdentity.kt`): a random UUID that is
+given when the alarm is created and never changes, a revision counting the changes made to it, a
+generation that starts anew with each change (a ring will later belong to one generation), the
+origin of the last change, and, for an undated one-off that is switched on, the day it is for.
+Nothing matches alarms by name, row id or time; two alarms that look the same have two uuids, and
+a duplicate gets a new one. Saving, duplicating, the list's switch and deleting maintain it
+(`alarm/AlarmActions.kt`); a delete leaves a record of the deleted uuid in the table
+`deleted_alarms`, written in the same transaction. Firing, snoozing and the switching off of a
+one-off whose time has passed are bookkeeping and leave it alone. A Save that changes nothing now
+writes nothing. Nothing rings by these values yet: they are kept for the phone companion, which
+will need to tell alarms apart and order changes.
+
+The origin is a random id for this install of the app (`data/DeviceOrigin.kt`), kept in a file in
+the app's no-backup folder: it survives an update but is not carried over by a backup or a
+device-to-device transfer, so a restored install makes its own.
 
 ## The ringing screen opening by itself
 
@@ -357,7 +405,11 @@ on. No network permission. Speech recognition runs on the watch's own recogniser
 sends nothing anywhere.
 
 Database schema changes are handled by Room migrations in `data/AlarmDatabase.kt` (in `shared`),
-so updates keep existing alarms.
+so updates keep existing alarms. There is no destructive fallback: a database the app cannot
+migrate stops it from opening rather than being emptied. The schema of every version is checked in
+under `shared/schemas/` (version 1 generated by Room from the entity of the app's first commit,
+versions 2 and 3 from the code of their time), and the migration tests build the old versions from
+there. The current version is 3; see "Alarm identity".
 
 ## How changes land
 
