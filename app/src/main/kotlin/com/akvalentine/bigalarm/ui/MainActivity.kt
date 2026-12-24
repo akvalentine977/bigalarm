@@ -1,12 +1,16 @@
 package com.akvalentine.bigalarm.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material3.AppScaffold
@@ -20,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.LocalTime
 
 class MainActivity : ComponentActivity() {
@@ -34,6 +40,9 @@ class MainActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        // Only a fresh start reads an import extra: a recreated activity (rotation, process
+        // recreation) gets its original intent back and must not prompt a second time.
+        if (savedInstanceState == null) takeImportExtra(intent)
         setContent {
             BigAlarmTheme {
                 AppScaffold {
@@ -41,6 +50,41 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeImportExtra(intent)
+    }
+
+    /**
+     * The adb route for an import: JSON in [ImportOffers.EXTRA_JSON] or
+     * [ImportOffers.EXTRA_JSON_BASE64] opens the import confirmation screen, which writes nothing
+     * until Import is tapped. This is the launcher activity, so any app can send these extras: they
+     * are read once and removed from the intent, a start from Recents (which replays the original
+     * intent) is ignored, and anything unreadable is dropped or refused with a message.
+     */
+    private fun takeImportExtra(intent: Intent?) {
+        if (intent == null) return
+        val offer = try {
+            val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+            val read = if (fromHistory) {
+                null
+            } else {
+                ImportOffers.fromExtras(
+                    intent.getStringExtra(ImportOffers.EXTRA_JSON),
+                    intent.getStringExtra(ImportOffers.EXTRA_JSON_BASE64),
+                )
+            }
+            intent.removeExtra(ImportOffers.EXTRA_JSON)
+            intent.removeExtra(ImportOffers.EXTRA_JSON_BASE64)
+            read
+        } catch (e: RuntimeException) {
+            // Extras another app built so that they cannot be unparcelled: not an import request.
+            null
+        }
+        offer?.let(PendingImport::open)
     }
 
     override fun onResume() {
@@ -71,6 +115,8 @@ object Routes {
     const val SETTINGS_SNOOZE = "settings/snooze"
     const val SETTINGS_SILENCE = "settings/silence"
     const val SETTINGS_VOICE_TEST = "settings/voice-test"
+    const val SETTINGS_EXPORT = "settings/export"
+    const val IMPORT = "import"
 }
 
 @Composable
@@ -153,11 +199,42 @@ fun BigAlarmNavHost() {
                 onSnooze = { navController.navigate(Routes.SETTINGS_SNOOZE) },
                 onAutoSilence = { navController.navigate(Routes.SETTINGS_SILENCE) },
                 onVoiceTest = { navController.navigate(Routes.SETTINGS_VOICE_TEST) },
+                onExport = { navController.navigate(Routes.SETTINGS_EXPORT) },
+                onImport = {
+                    scope.launch {
+                        val offer = withContext(Dispatchers.IO) {
+                            try {
+                                ImportOffers.fromFileText(graph.backupFile.read())
+                            } catch (e: IOException) {
+                                ImportOffers.unreadable(e.message)
+                            } catch (e: SecurityException) {
+                                ImportOffers.unreadable(e.message)
+                            }
+                        }
+                        PendingImport.open(offer)
+                    }
+                },
+            )
+        }
+        composable(Routes.SETTINGS_EXPORT) { ExportScreen(onDone = { navController.popBackStack() }) }
+        composable(Routes.IMPORT) {
+            ImportScreen(
+                onLeave = { navController.popBackStack() },
+                onImported = { navController.popBackStack(Routes.ALARMS, inclusive = false) },
             )
         }
         composable(Routes.SETTINGS_VOICE_TEST) { VoiceTestScreen() }
         composable(Routes.SETTINGS_TEXT) { TextSizeScreen() }
         composable(Routes.SETTINGS_SNOOZE) { SnoozeMinutesScreen() }
         composable(Routes.SETTINGS_SILENCE) { AutoSilenceScreen() }
+    }
+
+    // An import offered from Settings or from an intent's extra opens the confirmation screen,
+    // once per offer.
+    val openImport by PendingImport.openRequested.collectAsState()
+    LaunchedEffect(openImport) {
+        if (openImport && PendingImport.takeOpenRequest()) {
+            navController.navigate(Routes.IMPORT) { launchSingleTop = true }
+        }
     }
 }

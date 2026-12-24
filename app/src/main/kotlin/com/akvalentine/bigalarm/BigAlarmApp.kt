@@ -8,6 +8,7 @@ import com.akvalentine.bigalarm.alarm.AlarmActions
 import com.akvalentine.bigalarm.alarm.AlarmManagerExactAlarms
 import com.akvalentine.bigalarm.alarm.AlarmScheduler
 import com.akvalentine.bigalarm.alarm.WatchAlarmIntents
+import com.akvalentine.bigalarm.data.AlarmBackupFile
 import com.akvalentine.bigalarm.data.AlarmDatabase
 import com.akvalentine.bigalarm.data.AlarmRepository
 import com.akvalentine.bigalarm.data.Settings
@@ -19,6 +20,8 @@ class AppGraph(context: Context) {
     val repository = AlarmRepository(database.alarmDao())
     val scheduler = AlarmScheduler(repository, AlarmManagerExactAlarms(context, WatchAlarmIntents(context)))
     val actions = AlarmActions(repository, scheduler)
+    /** The export file, in the app's own external files directory (looked up when used). */
+    val backupFile = AlarmBackupFile { context.getExternalFilesDir(null) }
 }
 
 class BigAlarmApp : Application() {

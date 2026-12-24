@@ -39,8 +39,10 @@ adb shell appops set com.akvalentine.bigalarm USE_FULL_SCREEN_INTENT default
 ```
 
 **The alarms exist only on the watch, and only the owner's key can update the app.** The owner's
-alarms live in the app's database on the watch. The app has no export feature, and whether the
-watch's own backup covers its data has never been checked, so treat an uninstall as deleting them. The installed copy is signed with the owner's release key, so a build signed with
+alarms live in the app's database on the watch. The build on the watch has no export feature (it
+exists in the code since then, tested on an emulator only; see the README's "Backing up and
+restoring alarms"), and whether the watch's own backup covers its data has never been checked, so
+treat an uninstall as deleting them. The installed copy is signed with the owner's release key, so a build signed with
 anything else, including any debug build, is refused with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. The
 only way past that error is an uninstall. Never uninstall, and never run `installDebug`, without
 the owner agreeing to lose their alarms. For the same reason a change to the database schema needs
@@ -70,6 +72,11 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
   out yellowish but its Dismiss and Snooze buttons stay gray. The owner has said to leave both.
 - **Not on the watch.** The split of the code into `shared`, `app` and `phone` modules (plan
   milestone 2). No build of it has been on the watch.
+- **Not on the watch: export and import.** Settings can export every alarm to a JSON file and
+  import it back, adding only missing alarms after an on-screen confirmation; the file can be
+  read with `adb shell cat` and handed back through an extra of the launcher activity. Tested on a
+  Wear OS 6 emulator only, with a debug build; whether One UI 8 Watch lets `adb shell` read the
+  app's files folder the same way is not known until it is tried there.
 - **Open items.** None.
 - **Leftover.** The branch `claude/busy-clarke-x81amk` is unused. Deleting it is the owner's call.
 
@@ -93,8 +100,8 @@ in a few words. That has consequences you can now undo.
 - A build gets an annotated tag `watch-ok-YYYY-MM-DD` only after the owner says it works on the
   watch. The tag message says what was confirmed.
 - Before pushing, `./gradlew :app:assembleRelease :shared:testDebugUnitTest :app:lintDebug
-  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 79
-  unit tests, all in `shared`. Lint reports no errors. The warnings of `app` are all about newer
+  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 109
+  unit tests in `shared` and 12 in `app` (`./gradlew :app:testDebugUnitTest`). Lint reports no errors. The warnings of `app` are all about newer
   versions being available, which is expected, see below; `phone` adds two more: its target SDK
   is not the newest, and one library's own lint checks are skipped.
 - Keep the README's Status section truthful. It separates what has been confirmed on the watch from
@@ -195,7 +202,6 @@ the recogniser hears, and the owner never reported what it displayed.
 
 These were noted along the way. None has been requested, so raise them rather than build them:
 
-- A way to export or back up alarms, given that an uninstall loses them.
 - A build in CI, so that an APK can be produced without running Gradle on this machine.
 - A tile or watch-face complication showing the next alarm.
 - An ongoing-activity indicator on the watch face that leads back to the ringing screen.

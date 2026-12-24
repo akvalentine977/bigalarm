@@ -1,6 +1,7 @@
 package com.akvalentine.bigalarm.alarm
 
 import com.akvalentine.bigalarm.core.Alarm
+import com.akvalentine.bigalarm.core.ImportRule
 import com.akvalentine.bigalarm.core.SaveValidation
 import com.akvalentine.bigalarm.data.AlarmRepository
 import java.time.ZonedDateTime
@@ -18,11 +19,18 @@ sealed interface WriteResult {
 }
 
 /**
+ * Outcome of [AlarmActions.importAlarms]: how many alarms were added, and how many were skipped
+ * because an equivalent was already stored or came earlier in the same file.
+ */
+data class ImportResult(val added: Int, val alreadyPresent: Int)
+
+/**
  * Every write to the alarm table goes through here so the system alarms always match the database.
  *
  * The user-facing writes that store or switch on an alarm ([save], [duplicate], [setEnabled] with
  * true) are checked by [SaveValidation] against [clock] sampled at the moment of the write, and a
  * refused one touches nothing. Bookkeeping after an alarm fires or is snoozed is not checked.
+ * An import ([importAlarms]) only adds, and stores a past one-off switched off rather than refusing.
  */
 class AlarmActions(
     private val repository: AlarmRepository,
@@ -74,6 +82,24 @@ class AlarmActions(
         repository.setEnabled(id, enabled)
         scheduler.rescheduleAll()
         return WriteResult.Saved(id)
+    }
+
+    /**
+     * Adds the alarms of a backup that are not already stored, by [ImportRule.plan] against the
+     * table as it is now and [clock] read once: never updates or deletes a stored alarm, stores a
+     * past one-off switched off instead of refusing the import, and re-registers the system alarms
+     * once if anything was added (none otherwise). Only called after the user confirmed on screen.
+     */
+    suspend fun importAlarms(incoming: List<Alarm>): ImportResult {
+        val plan = ImportRule.plan(repository.getAll(), incoming, clock())
+        try {
+            for (alarm in plan.toAdd) repository.upsert(alarm)
+        } finally {
+            // Even if a write failed part-way, what was added is registered. Importing the same
+            // file again adds only what is still missing.
+            if (plan.toAdd.isNotEmpty()) scheduler.rescheduleAll()
+        }
+        return ImportResult(added = plan.toAdd.size, alreadyPresent = plan.alreadyPresent)
     }
 
     /** Snoozes a ringing alarm. Bookkeeping, not a user store, so it is never refused. */

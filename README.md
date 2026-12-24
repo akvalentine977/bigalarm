@@ -42,6 +42,10 @@ glasses and it stops at 15 alarms.
   "Missed" notification.
 - **Fast entry.** Names are typed or dictated with the watch's own input method. Names already used
   by other alarms are offered as one-tap choices. Any alarm can be duplicated.
+- **Export and import (tried on an emulator only, not yet on the watch).** Settings, Export alarms
+  writes every alarm to one JSON file on the watch; Import alarms reads it back and, after an
+  on-screen confirmation, adds only the alarms that are missing. The same confirmation can be
+  opened with the file handed over by adb. See "Backing up and restoring alarms" below.
 - Standalone: no phone, no account, no store, no network.
 
 ## Status: builds and runs on the watch
@@ -51,17 +55,20 @@ Verified so far:
 - `./gradlew :app:assembleDebug` succeeds with AGP 9.5.0, Gradle 9.6.0, the Kotlin 2.2.10 that AGP
   bundles, KSP 2.3.13 and compileSdk 37, with no Kotlin warnings. It produces
   `app/build/outputs/apk/debug/app-debug.apk`.
-- 79 JVM unit tests pass via `./gradlew :shared:testDebugUnitTest`: the pure-Kotlin core (`core/`
-  package: model, schedule computation, formatting, the Save-time date check), the date guard
-  in `AlarmActions`, and what `AlarmActions` and `AlarmScheduler` write, cancel and register for
-  each action, run against in-memory stand-ins for the database and for AlarmManager. The watch
-  and phone modules have no JVM tests of their own.
-- 18 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
+- 109 JVM unit tests pass via `./gradlew :shared:testDebugUnitTest`: the pure-Kotlin core (`core/`
+  package: model, schedule computation, formatting, the Save-time date check, the backup format
+  and the import rule), the date guard in `AlarmActions`, and what `AlarmActions` and
+  `AlarmScheduler` write, cancel and register for each action, including an import, run against
+  in-memory stand-ins for the database and for AlarmManager. 12 more pass via
+  `./gradlew :app:testDebugUnitTest`: the export file on disk and what an import is offered from
+  the file or from an intent's extras. The phone module has no JVM tests.
+- 28 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
   **emulator only**: the one-off date picker keeps a past date selectable, the editor and list
   refuse a one-off whose date has passed, a list row gives the name its whole first line with
-  the switch below it, and the identities an update must keep (the PendingIntent each alarm is
+  the switch below it, the identities an update must keep (the PendingIntent each alarm is
   registered under, the database file, schema version and Room identity hash, the settings file
-  and keys). None of this has been tried by hand on the watch.
+  and keys), and export and import from Settings and through the launcher activity's extras.
+  None of this has been tried by hand on the watch.
 - Every library version in `gradle/libs.versions.toml` was checked against the official release
   pages on 4 Nov 2026.
 
@@ -232,6 +239,54 @@ use the Run button instead.
 On first launch the app asks for notification permission. Allow it, otherwise the ringing
 notification (and its Dismiss / Snooze buttons) cannot be shown.
 
+## Backing up and restoring alarms
+
+**Tried on a Wear OS 6 emulator only. Not yet on the watch.**
+
+Settings, at the end of the list, has two rows:
+
+- **Export alarms** writes every alarm to `bigalarm-alarms.json` in the app's own files folder on
+  the watch (`/sdcard/Android/data/com.akvalentine.bigalarm/files/`) and says how many it saved.
+  Each export replaces the file. It needs no permission. Uninstalling the app deletes that folder
+  too, so copy the file off the watch first.
+- **Import alarms** reads that file and shows what it holds: how many alarms are in it, how many
+  would be added and how many are already on the watch, and the names that would be added. Only
+  the Import button writes anything; Cancel and Back write nothing.
+
+An import only ever adds. An alarm is skipped when one with the same name, time, repeat, vibrate,
+sound, snooze length and ring-until-dismissed setting is already stored, even if the stored one
+is switched off; nothing stored is changed or deleted, so importing the same file twice adds
+nothing the second time. An added alarm keeps its on/off state, except that a one-off whose date
+and time have passed arrives switched off. A file that is not a whole, valid backup is refused as
+a whole and nothing is written.
+
+To copy the file off the watch (on the emulator, `adb shell` could list and read the file the
+app wrote, without `run-as`: the folder belongs to the app with the group `ext_data_rw`, which the
+shell user is in. That does not depend on the build being debuggable, but only a debug build was
+tried, and not yet on the watch):
+
+```bash
+adb shell cat /sdcard/Android/data/com.akvalentine.bigalarm/files/bigalarm-alarms.json > bigalarm-alarms.json
+```
+
+To hand it back, for example after a reinstall: a file pushed with `adb push` into that folder
+belongs to the shell user and the app cannot read it, so the file goes in through the launcher
+activity instead. Start the app with the file's content, base64-encoded, in an extra:
+
+```bash
+adb shell am start -n com.akvalentine.bigalarm/.ui.MainActivity --es com.akvalentine.bigalarm.extra.IMPORT_JSON_BASE64 "$(base64 -w0 bigalarm-alarms.json)"
+```
+
+The watch then shows the same confirmation screen; tap **Import** on the watch. Nothing is
+written until then. The extra `com.akvalentine.bigalarm.extra.IMPORT_JSON` takes the JSON text
+itself instead. Either is limited to 200,000 characters (a few hundred alarms), and is used once:
+reopening or recreating the app does not ask again.
+
+The file is plain JSON: a `format` name (`bigalarm-alarms`), a `version` (1), `exportedAt` (epoch
+milliseconds) and `alarms`, one object per line with every field of an alarm except its row id.
+The repeat type is written by name. `core/AlarmBackup.kt` (in `shared`) reads and writes it, and
+`core/ImportRule.kt` decides what an import adds.
+
 ## The ringing screen opening by itself
 
 On the Galaxy Watch5 with One UI 8 Watch the big-text ringing screen opens by itself when an alarm
@@ -279,8 +334,9 @@ The packages below are spread over the modules: `core/`, Room and scheduling are
 rest in `app`.
 
 - `core/` is pure Kotlin: `Alarm`, `Repeat`, `Schedule.nextTrigger()`, `Format`, `NameFormat`
-  (abbreviations and capitals), `VoiceCommands` (what counts as "stop" or "snooze") and `Edits` (an
-  edited inactive alarm becomes active). Unit-tested.
+  (abbreviations and capitals), `VoiceCommands` (what counts as "stop" or "snooze"), `Edits` (an
+  edited inactive alarm becomes active), `AlarmBackup` (the export file's format) and `ImportRule`
+  (what an import adds). Unit-tested.
 - Build: AGP 9 built-in Kotlin (no `kotlin-android` plugin), Compose compiler plugin matched to the
   bundled Kotlin version, KSP 2.3.x for Room (older KSP releases are incompatible with built-in
   Kotlin's source-set rules).

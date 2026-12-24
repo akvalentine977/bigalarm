@@ -38,7 +38,14 @@ import com.akvalentine.bigalarm.appGraph
 import com.akvalentine.bigalarm.data.Settings
 
 @Composable
-fun SettingsScreen(onTextSize: () -> Unit, onSnooze: () -> Unit, onAutoSilence: () -> Unit, onVoiceTest: () -> Unit) {
+fun SettingsScreen(
+    onTextSize: () -> Unit,
+    onSnooze: () -> Unit,
+    onAutoSilence: () -> Unit,
+    onVoiceTest: () -> Unit,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+) {
     val context = LocalContext.current
     val settings = context.appGraph.settings
     val scale by settings.textScale.collectAsState()
@@ -173,6 +180,23 @@ fun SettingsScreen(onTextSize: () -> Unit, onSnooze: () -> Unit, onAutoSilence: 
                     else "Pop-up grant (adb): off. Only needed if the ring screen does not open by itself.",
                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            item { ListHeader { Text("Backup") } }
+            item {
+                Button(
+                    onClick = onExport,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Export alarms") },
+                    secondaryLabel = { Text("Save every alarm to a file") },
+                )
+            }
+            item {
+                Button(
+                    onClick = onImport,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Import alarms") },
+                    secondaryLabel = { Text("Add the ones missing from that file") },
                 )
             }
         }
