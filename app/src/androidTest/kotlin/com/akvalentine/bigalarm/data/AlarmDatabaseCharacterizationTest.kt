@@ -1,0 +1,102 @@
+package com.akvalentine.bigalarm.data
+
+import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The database the installed app already has, recorded before the code is split into modules
+ * (plan milestone 2): file name, schema version, Room's identity hash for the schema, the columns,
+ * and what the DAO's hand-written UPDATE queries do. An update that changed any of these without a
+ * migration would fail to open the owner's alarms.
+ */
+class AlarmDatabaseCharacterizationTest {
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val db = Room.inMemoryDatabaseBuilder(context, AlarmDatabase::class.java).build()
+    private val dao = db.alarmDao()
+
+    @After
+    fun close() {
+        db.close()
+    }
+
+    private fun row(name: String, hour: Int = 7, minute: Int = 0) = AlarmEntity(
+        name = name,
+        hour = hour,
+        minute = minute,
+        enabled = true,
+        repeatType = 1,
+        daysMask = 0,
+        intervalDays = 2,
+        anchorEpochDay = null,
+        vibrate = true,
+        sound = false,
+        snoozedUntil = null,
+        createdAt = 1,
+    )
+
+    @Test
+    fun fileNameVersionAndIdentityHashAreThoseOfTheInstalledApp() {
+        val real = AlarmDatabase.build(context)
+        try {
+            // Reading the name does not open the file.
+            assertEquals("file name", "alarms.db", real.openHelper.databaseName)
+        } finally {
+            real.close()
+        }
+        val sqlite = db.openHelper.readableDatabase
+        assertEquals("schema version", 2, sqlite.version)
+        sqlite.query("SELECT identity_hash FROM room_master_table WHERE id = 42").use { c ->
+            assertTrue("room_master_table has the row", c.moveToFirst())
+            assertEquals("identity hash", "30ce20f9cf862a9b860936484d35be00", c.getString(0))
+        }
+        val columns = mutableListOf<String>()
+        sqlite.query("PRAGMA table_info(`alarms`)").use { c ->
+            val name = c.getColumnIndexOrThrow("name")
+            while (c.moveToNext()) columns += c.getString(name)
+        }
+        assertEquals(
+            "columns of the alarms table",
+            listOf(
+                "id", "name", "hour", "minute", "enabled", "repeatType", "daysMask", "intervalDays",
+                "anchorEpochDay", "vibrate", "sound", "snoozedUntil", "createdAt", "snoozeMinutes",
+                "ringUntilDismissed",
+            ),
+            columns,
+        )
+    }
+
+    @Test
+    fun upsertReturnsTheNewIdOnInsertAndMinusOneOnUpdate() = runBlocking {
+        val id = dao.upsert(row("First"))
+        assertTrue("generated id", id > 0)
+        assertEquals("update", -1L, dao.upsert(row("Renamed").copy(id = id)))
+        assertEquals("Renamed", dao.get(id)!!.name)
+    }
+
+    @Test
+    fun setSnoozedSwitchesOnAndSetEnabledClearsTheSnooze() = runBlocking {
+        val id = dao.upsert(row("Snoozy").copy(enabled = false))
+        dao.setSnoozed(id, 1_234L)
+        dao.get(id)!!.let {
+            assertTrue("snooze switches on", it.enabled)
+            assertEquals(1_234L, it.snoozedUntil)
+        }
+        dao.setEnabled(id, true)
+        assertNull("switching clears the snooze", dao.get(id)!!.snoozedUntil)
+    }
+
+    @Test
+    fun listOrderIsByTimeThenName() = runBlocking {
+        dao.upsert(row("b", 7, 0))
+        dao.upsert(row("a", 7, 0))
+        dao.upsert(row("c", 6, 59))
+        assertEquals(listOf("c", "a", "b"), dao.getAll().map { it.name })
+    }
+}

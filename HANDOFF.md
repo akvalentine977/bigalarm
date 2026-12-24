@@ -68,6 +68,8 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
   are readable in yellow. The README's Status section is the full record.
 - **Accepted as they are.** Voice control does not work on this watch. The notification card comes
   out yellowish but its Dismiss and Snooze buttons stay gray. The owner has said to leave both.
+- **Not on the watch.** The split of the code into `shared`, `app` and `phone` modules (plan
+  milestone 2). No build of it has been on the watch.
 - **Open items.** None.
 - **Leftover.** The branch `claude/busy-clarke-x81amk` is unused. Deleting it is the owner's call.
 
@@ -90,9 +92,11 @@ in a few words. That has consequences you can now undo.
 - Changes go straight to `main`. There are no review branches or pull requests.
 - A build gets an annotated tag `watch-ok-YYYY-MM-DD` only after the owner says it works on the
   watch. The tag message says what was confirmed.
-- Before pushing, `./gradlew :app:assembleRelease :app:testDebugUnitTest :app:lintDebug` should
-  pass, subject to the freeze risk above. There are 31 unit tests. Lint reports two warnings about
-  newer versions being available; both are expected, see below.
+- Before pushing, `./gradlew :app:assembleRelease :shared:testDebugUnitTest :app:lintDebug
+  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 79
+  unit tests, all in `shared`. Lint reports no errors. The warnings of `app` are all about newer
+  versions being available, which is expected, see below; `phone` adds two more: its target SDK
+  is not the newest, and one library's own lint checks are skipped.
 - Keep the README's Status section truthful. It separates what has been confirmed on the watch from
   what has merely been built, and it is updated whenever the owner reports a result.
 - Do what was asked and stop there. Features are added when the owner asks for them.
@@ -150,6 +154,13 @@ Connecting to the watch has its own quirks:
 - The SDK platform package is named `platforms;android-37.0`, with the minor version.
 - Overriding `dispatchKeyEvent` in an AndroidX activity fails lint. Use `onKeyDown` and `onKeyUp`.
 - The `core` package is pure Kotlin so its tests run on the JVM. Keep Android types out of it.
+- The code is in three modules: `app` (the watch app), `shared` (core, Room, scheduling) and
+  `phone` (a placeholder). Packages were kept when classes moved to `shared`, so every class the
+  watch's manifest names, the database and its schema, the settings keys and the PendingIntents
+  of registered alarms are what they were. A class named in the watch manifest must stay where it
+  is, or keep a class of the same name there.
+- A public property of a class in another module cannot be smart-cast; copy it into a local
+  `val` first.
 
 **This watch**
 

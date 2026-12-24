@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Deliberately empty: no permissions, features or components. The watch app's manifest declares
+     the alarm permissions and components it uses; the phone app will declare its own. -->
+<manifest />

@@ -3,7 +3,6 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.ksp)
 }
 
 // Optional release signing: copy keystore.properties.example to keystore.properties (git-ignored)
@@ -80,8 +79,8 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.navigation.compose)
 
-    implementation(libs.room.runtime)
-    ksp(libs.room.compiler)
+    // The model, the Room database and scheduling. Room itself comes with it (an api dependency).
+    implementation(project(":shared"))
 
     implementation(libs.coroutines.android)
 

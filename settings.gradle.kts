@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "BigAlarm"
 include(":app")
+include(":shared")
+include(":phone")

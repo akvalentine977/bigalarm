@@ -10,7 +10,7 @@ glasses and it stops at 15 alarms.
   alarm name in the list, in the editor and on the ringing screen. The ringing screen shows the name
   in the biggest size with huge Dismiss and Snooze buttons. Names are shown in yellow on black and,
   by default, in capital letters (switchable in Settings). "Appointment" is abbreviated to "appt"
-  automatically; the word list lives in `core/NameFormat.kt`.
+  automatically; the word list lives in `core/NameFormat.kt` (in the `shared` module).
 - **The name gets the whole line.** In the list each alarm's name has the full width of its row;
   the on/off switch sits on the line below, beside the time and repeat text.
 - **Unlimited alarms.** Alarms live in a local SQLite database (Room). There is no cap.
@@ -51,15 +51,25 @@ Verified so far:
 - `./gradlew :app:assembleDebug` succeeds with AGP 9.5.0, Gradle 9.6.0, the Kotlin 2.2.10 that AGP
   bundles, KSP 2.3.13 and compileSdk 37, with no Kotlin warnings. It produces
   `app/build/outputs/apk/debug/app-debug.apk`.
-- 53 JVM unit tests pass via `./gradlew :app:testDebugUnitTest`: the pure-Kotlin core (`core/`
-  package: model, schedule computation, formatting, the Save-time date check) and the date guard
-  in `AlarmActions`, run against an in-memory stand-in for the database.
-- 8 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
+- 79 JVM unit tests pass via `./gradlew :shared:testDebugUnitTest`: the pure-Kotlin core (`core/`
+  package: model, schedule computation, formatting, the Save-time date check), the date guard
+  in `AlarmActions`, and what `AlarmActions` and `AlarmScheduler` write, cancel and register for
+  each action, run against in-memory stand-ins for the database and for AlarmManager. The watch
+  and phone modules have no JVM tests of their own.
+- 18 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
   **emulator only**: the one-off date picker keeps a past date selectable, the editor and list
-  refuse a one-off whose date has passed, and a list row gives the name its whole first line with
-  the switch below it. None of this has been tried by hand on the watch.
+  refuse a one-off whose date has passed, a list row gives the name its whole first line with
+  the switch below it, and the identities an update must keep (the PendingIntent each alarm is
+  registered under, the database file, schema version and Room identity hash, the settings file
+  and keys). None of this has been tried by hand on the watch.
 - Every library version in `gradle/libs.versions.toml` was checked against the official release
   pages on 4 Nov 2026.
+
+**Not on the watch: the split into three modules.** The code is now split into `shared`, `app`
+(the watch) and `phone` (a placeholder). The installed build predates that split, and no build
+of the split has been on the watch. Its merged release manifest and Room schema were compared
+with those of the installed build and came out the same, which is what an in-place update needs,
+but that is a check of the build, not of the watch.
 
 Confirmed on the watch by the owner on 23 Dec 2026: a one-off alarm whose date and
 time have passed can no longer be saved, duplicated or switched on. Save and Duplicate keep the
@@ -139,14 +149,25 @@ Open the repository folder in Android Studio and let it sync, or from a terminal
 ./gradlew :app:assembleDebug
 ```
 
-Run the core unit tests:
+Run the unit tests (they live in the `shared` module, with the code they test):
 
 ```bash
-./gradlew :app:testDebugUnitTest
+./gradlew :shared:testDebugUnitTest
 ```
 
 The debug APK ends up at `app/build/outputs/apk/debug/app-debug.apk`. Debug builds are fine for a
 first look but noticeably sluggish on the watch; use a release build for daily wear.
+
+The repository has three modules:
+
+- `app` is the watch app, the one that goes on the watch.
+- `shared` is an Android library both apps use: the `core` model and rules, the Room database and
+  scheduling. It has no manifest entries and no permissions of its own.
+- `phone` is the phone app. For now it is only a screen saying it is not built yet; it stores,
+  schedules and rings nothing and declares no permissions. Build it with
+  `./gradlew :phone:assembleDebug`; the APK ends up at `phone/build/outputs/apk/debug/phone-debug.apk`.
+
+Both apps have the application id `com.akvalentine.bigalarm` and are signed the same way (below).
 
 ## Release build (recommended for daily use)
 
@@ -254,15 +275,22 @@ AlarmManager.setAlarmClock ──► AlarmReceiver ──► AlarmRingService (f
 Room (alarms.db) ◄──► AlarmRepository ◄──► AlarmActions ──► AlarmScheduler.rescheduleAll()
 ```
 
+The packages below are spread over the modules: `core/`, Room and scheduling are in `shared`, the
+rest in `app`.
+
 - `core/` is pure Kotlin: `Alarm`, `Repeat`, `Schedule.nextTrigger()`, `Format`, `NameFormat`
   (abbreviations and capitals), `VoiceCommands` (what counts as "stop" or "snooze") and `Edits` (an
   edited inactive alarm becomes active). Unit-tested.
 - Build: AGP 9 built-in Kotlin (no `kotlin-android` plugin), Compose compiler plugin matched to the
   bundled Kotlin version, KSP 2.3.x for Room (older KSP releases are incompatible with built-in
   Kotlin's source-set rules).
-- `data/` is Room plus a SharedPreferences-backed `Settings`.
+- `data/` is Room (in `shared`) plus a SharedPreferences-backed `Settings` (in `app`: its values
+  are the watch's own).
 - `alarm/` is scheduling and ringing. Every write goes through `AlarmActions`, which re-registers
-  all system alarms afterwards, so the database and AlarmManager never drift apart.
+  all system alarms afterwards, so the database and AlarmManager never drift apart. `AlarmActions`
+  and `AlarmScheduler` are in `shared`; the receiver, the ringing service and everything that
+  makes a sound or a screen are in `app`, which also supplies the PendingIntents the scheduler
+  registers (`WatchAlarmIntents`).
 - `ui/` is Compose for Wear OS Material 3 with swipe-to-dismiss navigation. Editing happens on an
   in-memory draft (`EditDraft`) and is written only on Save.
 
@@ -272,8 +300,8 @@ permissions, the optional `SYSTEM_ALERT_WINDOW`, and `RECORD_AUDIO` only if voic
 on. No network permission. Speech recognition runs on the watch's own recogniser; the app itself
 sends nothing anywhere.
 
-Database schema changes are handled by Room migrations in `data/AlarmDatabase.kt`, so updates keep
-existing alarms.
+Database schema changes are handled by Room migrations in `data/AlarmDatabase.kt` (in `shared`),
+so updates keep existing alarms.
 
 ## How changes land
 

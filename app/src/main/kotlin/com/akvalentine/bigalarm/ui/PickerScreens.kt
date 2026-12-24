@@ -160,8 +160,9 @@ fun RepeatScreen(onDays: () -> Unit, onInterval: () -> Unit, onOnceDate: () -> U
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Once, on a date") },
                     secondaryLabel = {
+                        val date = repeat.anchorEpochDay
                         Text(
-                            if (repeat.type == RepeatType.ONCE && repeat.anchorEpochDay != null) Format.date(repeat.anchorEpochDay) else "Pick a day",
+                            if (repeat.type == RepeatType.ONCE && date != null) Format.date(date) else "Pick a day",
                         )
                     },
                 )

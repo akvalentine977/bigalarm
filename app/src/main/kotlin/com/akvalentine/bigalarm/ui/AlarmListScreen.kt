@@ -146,7 +146,8 @@ private fun AlarmRow(alarm: Alarm, is24h: Boolean, refused: Boolean, onToggle: (
         append(Format.time(alarm.hour, alarm.minute, is24h))
         append(" · ")
         append(Format.repeat(alarm.repeat))
-        if (alarm.snoozedUntil != null && alarm.snoozedUntil > System.currentTimeMillis()) append(" · snoozed")
+        val snoozedUntil = alarm.snoozedUntil
+        if (snoozedUntil != null && snoozedUntil > System.currentTimeMillis()) append(" · snoozed")
     }
     Column(
         modifier = Modifier

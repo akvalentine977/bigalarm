@@ -5,7 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import com.akvalentine.bigalarm.alarm.AlarmActions
+import com.akvalentine.bigalarm.alarm.AlarmManagerExactAlarms
 import com.akvalentine.bigalarm.alarm.AlarmScheduler
+import com.akvalentine.bigalarm.alarm.WatchAlarmIntents
 import com.akvalentine.bigalarm.data.AlarmDatabase
 import com.akvalentine.bigalarm.data.AlarmRepository
 import com.akvalentine.bigalarm.data.Settings
@@ -15,7 +17,7 @@ class AppGraph(context: Context) {
     val settings = Settings(context)
     val database = AlarmDatabase.build(context)
     val repository = AlarmRepository(database.alarmDao())
-    val scheduler = AlarmScheduler(context, repository)
+    val scheduler = AlarmScheduler(repository, AlarmManagerExactAlarms(context, WatchAlarmIntents(context)))
     val actions = AlarmActions(repository, scheduler)
 }
 
