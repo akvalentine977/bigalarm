@@ -54,11 +54,12 @@ Verified so far:
   in `AlarmActions`, run against an in-memory stand-in for the database.
 - 6 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
   **emulator only**: the one-off date picker keeps a past date selectable, and the editor and list
-  refuse a one-off whose date has passed. None of this has been tried on the watch.
+  refuse a one-off whose date has passed. None of this has been tried by hand on the watch.
 - Every library version in `gradle/libs.versions.toml` was checked against the official release
   pages on 4 Nov 2026.
 
-Built and tested on an emulator, **not yet confirmed on the watch**: a one-off alarm whose date and
+Built and tested on an emulator and installed on the watch on 23 Dec 2026, **not yet confirmed
+there**: a one-off alarm whose date and
 time have passed can no longer be saved, duplicated or switched on. Save and Duplicate keep the
 edit and show "Choose a future date and time" with a way to the date picker; the list's switch
 stays off and that row says the date has passed. Before this, such an alarm was stored and then
@@ -94,8 +95,12 @@ default and nothing else depends on it.
 Commit `3e070df` is the code of the build installed on the watch on 18 Nov 2026, where button snooze,
 switching an edited alarm back on and the editor contrast fix were confirmed. It carries the tag
 `watch-ok-2026-11-18`. A later build, from commit `58b3b09`, was installed the same day. It differs
-only in the colour request for the notification buttons and in wording, and is the build on the
-watch now.
+only in the colour request for the notification buttons and in wording.
+
+The build on the watch now is a release build of commit `951e670`, installed over that one on
+23 Dec 2026 as an in-place update signed with the same key. The watch's nine registered alarm times
+were the same before and after the update. Nothing in it has been confirmed by use on the watch
+yet, so it has no `watch-ok` tag.
 
 See also the development-machine issue near the end of this file.
 
