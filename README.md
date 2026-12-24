@@ -11,6 +11,8 @@ glasses and it stops at 15 alarms.
   in the biggest size with huge Dismiss and Snooze buttons. Names are shown in yellow on black and,
   by default, in capital letters (switchable in Settings). "Appointment" is abbreviated to "appt"
   automatically; the word list lives in `core/NameFormat.kt`.
+- **The name gets the whole line.** In the list each alarm's name has the full width of its row;
+  the on/off switch sits on the line below, beside the time and repeat text.
 - **Unlimited alarms.** Alarms live in a local SQLite database (Room). There is no cap.
 - **Custom repeat rules.** Once, once on a specific date, every day, chosen days of the week, or every
   N days counted from a start date. Rules are computed in pure Kotlin and covered by unit tests.
@@ -52,9 +54,10 @@ Verified so far:
 - 53 JVM unit tests pass via `./gradlew :app:testDebugUnitTest`: the pure-Kotlin core (`core/`
   package: model, schedule computation, formatting, the Save-time date check) and the date guard
   in `AlarmActions`, run against an in-memory stand-in for the database.
-- 6 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
-  **emulator only**: the one-off date picker keeps a past date selectable, and the editor and list
-  refuse a one-off whose date has passed. None of this has been tried by hand on the watch.
+- 8 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
+  **emulator only**: the one-off date picker keeps a past date selectable, the editor and list
+  refuse a one-off whose date has passed, and a list row gives the name its whole first line with
+  the switch below it. None of this has been tried by hand on the watch.
 - Every library version in `gradle/libs.versions.toml` was checked against the official release
   pages on 4 Nov 2026.
 

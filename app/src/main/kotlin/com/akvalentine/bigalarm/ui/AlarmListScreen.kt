@@ -2,8 +2,17 @@ package com.akvalentine.bigalarm.ui
 
 import android.content.Intent
 import android.text.format.DateFormat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -11,8 +20,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -26,7 +41,6 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SplitSwitchButton
 import androidx.wear.compose.material3.Text
 import com.akvalentine.bigalarm.alarm.AlarmActions
 import com.akvalentine.bigalarm.alarm.RingingState
@@ -116,6 +130,15 @@ fun AlarmListScreen(
     }
 }
 
+/** Test tags of the parts of a list row, so tests can measure where each one sits. */
+const val ROW_NAME_TAG = "alarm-row-name"
+const val ROW_SWITCH_TAG = "alarm-row-switch"
+
+/**
+ * One alarm in the list. The name has the whole first line to itself, so a long name is not
+ * squeezed by the switch; the second line holds the time and repeat text with the on/off switch at
+ * its right. Tapping the switch toggles the alarm; tapping anywhere else opens it.
+ */
 @Composable
 private fun AlarmRow(alarm: Alarm, is24h: Boolean, refused: Boolean, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
     val nameSize = NameText.listSize()
@@ -125,34 +148,79 @@ private fun AlarmRow(alarm: Alarm, is24h: Boolean, refused: Boolean, onToggle: (
         append(Format.repeat(alarm.repeat))
         if (alarm.snoozedUntil != null && alarm.snoozedUntil > System.currentTimeMillis()) append(" · snoozed")
     }
-    SplitSwitchButton(
-        checked = alarm.enabled,
-        onCheckedChange = onToggle,
-        toggleContentDescription = "Alarm enabled",
-        onContainerClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        label = {
-            Text(
-                alarmTitle(alarm),
-                fontSize = nameSize,
-                lineHeight = nameSize * 1.2f,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 6,
-            )
-        },
-        secondaryLabel = {
-            if (refused) {
-                // Said in the row the user just touched, in the names' yellow, instead of a dialog.
-                Text(
-                    "Date has passed. Tap to choose a future date.",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 4,
-                )
-            } else {
-                Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RowShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick)
+            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
+    ) {
+        Text(
+            alarmTitle(alarm),
+            modifier = Modifier.fillMaxWidth().padding(end = 6.dp).testTag(ROW_NAME_TAG),
+            fontSize = nameSize,
+            lineHeight = nameSize * 1.2f,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 6,
+        )
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.weight(1f)) {
+                if (refused) {
+                    // Said in the row the user just touched, in the names' yellow, instead of a dialog.
+                    Text(
+                        "Date has passed. Tap to choose a future date.",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 4,
+                    )
+                } else {
+                    Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
+                }
             }
-        },
-    )
+            RowSwitch(checked = alarm.enabled, onCheckedChange = onToggle)
+        }
+    }
+}
+
+private val RowShape = RoundedCornerShape(26.dp)
+private val SwitchTouchWidth = 60.dp
+private val SwitchTouchHeight = 48.dp
+private val SwitchTrackWidth = 38.dp
+private val SwitchTrackHeight = 22.dp
+private val SwitchThumb = 16.dp
+
+/**
+ * The row's on/off switch: a small track and thumb inside a touch area of the size Wear OS asks
+ * for. Drawn here because the library's switch only comes as part of a button that gives it the
+ * row's full height.
+ */
+@Composable
+private fun RowSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(SwitchTouchWidth, SwitchTouchHeight)
+            .testTag(ROW_SWITCH_TAG)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .semantics { contentDescription = "Alarm enabled" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(SwitchTrackWidth, SwitchTrackHeight)
+                .clip(CircleShape)
+                .background(if (checked) colors.primary else colors.outline),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = (SwitchTrackHeight - SwitchThumb) / 2)
+                    .size(SwitchThumb)
+                    .clip(CircleShape)
+                    .background(if (checked) colors.onPrimary else colors.surfaceContainer),
+            )
+        }
+    }
 }
