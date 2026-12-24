@@ -60,8 +60,9 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
 - **Repository.** `github.com/akvalentine977/bigalarm`, default branch `main`. The project moved
   here on 17 Nov from a repository that no longer exists, and the history was rewritten on the way,
   so clones of the old one cannot pull.
-- **On the watch.** A release build of commit `951e670`, signed with the owner's key, installed
-  on 23 Dec 2026 over the build of `58b3b09`. Its date-check changes are not yet confirmed by use.
+- **On the watch.** A release build of commit `89551f6`, signed with the owner's key, installed
+  on 23 Dec 2026. The date check (from `951e670`) is confirmed there by the owner; the list-row
+  layout it adds is not yet.
 - **Confirmed.** The tag `watch-ok-2026-11-18` marks commit `3e070df`. Alarms ring and open the
   ringing screen, both physical buttons snooze, editing an inactive alarm switches it on, and names
   are readable in yellow. The README's Status section is the full record.

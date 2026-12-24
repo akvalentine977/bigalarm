@@ -61,8 +61,7 @@ Verified so far:
 - Every library version in `gradle/libs.versions.toml` was checked against the official release
   pages on 4 Nov 2026.
 
-Built and tested on an emulator and installed on the watch on 23 Dec 2026, **not yet confirmed
-there**: a one-off alarm whose date and
+Confirmed on the watch by the owner on 23 Dec 2026: a one-off alarm whose date and
 time have passed can no longer be saved, duplicated or switched on. Save and Duplicate keep the
 edit and show "Choose a future date and time" with a way to the date picker; the list's switch
 stays off and that row says the date has passed. Before this, such an alarm was stored and then
@@ -100,10 +99,13 @@ switching an edited alarm back on and the editor contrast fix were confirmed. It
 `watch-ok-2026-11-18`. A later build, from commit `58b3b09`, was installed the same day. It differs
 only in the colour request for the notification buttons and in wording.
 
-The build on the watch now is a release build of commit `951e670`, installed over that one on
-23 Dec 2026 as an in-place update signed with the same key. The watch's nine registered alarm times
-were the same before and after the update. Nothing in it has been confirmed by use on the watch
-yet, so it has no `watch-ok` tag.
+A release build of commit `951e670` was installed over that one on 23 Dec 2026 as an in-place
+update signed with the same key, and the owner confirmed its date check on the watch that day.
+
+The build on the watch now is a release build of commit `89551f6`, installed later on 23 Dec 2026
+the same way. It adds the list-row layout (the name on its own line, the switch below). The
+watch's ten registered alarm times were the same before and after the update. The new layout has
+not yet been confirmed by the owner on the watch.
 
 See also the development-machine issue near the end of this file.
 
