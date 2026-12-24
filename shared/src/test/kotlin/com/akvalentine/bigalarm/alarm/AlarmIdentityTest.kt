@@ -224,8 +224,11 @@ class AlarmIdentityTest {
     fun theSchedulersExpiryOfAPastOneOffLeavesTheIdentityAsItIs() = runTest {
         val expired = stored(Alarm(name = "Dentist", hour = 8, minute = 0, repeat = Repeat(RepeatType.ONCE, anchorEpochDay = day(today.minusDays(1)))))
         AlarmScheduler(repository, FakeExactAlarms()) { now }.rescheduleAll()
-        assertEquals("switched off as before", false, dao.row(expired.id)!!.enabled)
-        assertEquals(listOf("setEnabled ${expired.id} false"), events)
+        // Plan milestone 3, item 5: the expiry is recorded as consumed, apart from the user's switch;
+        // the list still shows it off, as before.
+        assertEquals("shown off as before", false, dao.row(expired.id)!!.toAlarm().enabled)
+        val nominal = ZonedDateTime.of(today.minusDays(1).atTime(8, 0), zone).toInstant().toEpochMilli()
+        assertEquals(listOf("markConsumed ${earlier.uuid.take(8)} ${earlier.generation} $nominal"), events)
         assertEquals(earlier, identity(expired.id))
     }
 
@@ -241,11 +244,15 @@ class AlarmIdentityTest {
 
     @Test
     fun aBookkeepingWriteOfARowThatIsGoneInsertsItWithANewIdentity() = runTest {
-        // As before, a row deleted between the read and the write after firing comes back; it
-        // cannot come back under its old, deleted uuid.
+        // Plan milestone 3 (row S1, "no resurrection"): a row deleted between the read and a
+        // bookkeeping write is no longer brought back, under any uuid. (Before, it came back with a
+        // new one.) A new alarm (id 0) is still inserted with an identity of its own.
         val id = repository.upsert(daily.copy(id = 41, createdAt = 1))
-        assertEquals(41L, id)
-        val identity = identity(41)
+        assertEquals("nothing written", 0L, id)
+        assertNull("not brought back", dao.row(41))
+        assertEquals(0, dao.count)
+        val added = repository.upsert(daily.copy(createdAt = 1))
+        val identity = identity(added)
         assertTrue("a well-formed uuid, was ${identity.uuid}", AlarmIdentity.isUuid(identity.uuid))
         assertEquals(1L, identity.revision)
     }

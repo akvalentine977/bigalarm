@@ -41,11 +41,23 @@ import com.akvalentine.bigalarm.alarm.AlarmRingService
 import com.akvalentine.bigalarm.alarm.RingingState
 import com.akvalentine.bigalarm.appGraph
 import com.akvalentine.bigalarm.core.Alarm
+import com.akvalentine.bigalarm.core.AttemptKey
 import com.akvalentine.bigalarm.core.Format
 import com.akvalentine.bigalarm.core.VoiceCommands
 
-/** The screen shown while an alarm rings: the name as big as the user wants it, Dismiss, Snooze. */
+/**
+ * The screen shown while an alarm rings: the name as big as the user wants it, Dismiss, Snooze.
+ *
+ * It shows the attempt that is ringing now ([RingingState.active]) and every command it sends
+ * (the buttons, the physical buttons, the Home button's leave hint, voice) names that attempt's
+ * key, through the same service command as the notification's buttons. A command that arrives
+ * after its attempt is over, or after another one has started, is ignored by the service, so a
+ * press meant for one alarm can never stop or snooze another.
+ */
 class AlarmRingActivity : ComponentActivity() {
+
+    /** Set when this screen closes itself, so that its own finish is never taken for the user leaving. */
+    private var closing = false
 
     private var voice: VoiceCommandListener? = null
     private var voiceStatus by mutableStateOf<String?>(null)
@@ -62,19 +74,19 @@ class AlarmRingActivity : ComponentActivity() {
 
         setContent {
             BigAlarmTheme {
-                val alarm by RingingState.current.collectAsState()
+                val ringing by RingingState.active.collectAsState()
                 val queued by RingingState.queuedCount.collectAsState()
-                val active = alarm
+                val active = ringing
                 if (active == null) {
                     // Opened after the alarm already stopped (or dismissed from the notification).
-                    LaunchedEffect(Unit) { finish() }
+                    LaunchedEffect(Unit) { close() }
                 } else {
                     RingScreen(
-                        alarm = active,
+                        alarm = active.alarm,
                         queued = queued,
                         voiceStatus = voiceStatus,
-                        onDismiss = { AlarmRingService.dismiss(this) },
-                        onSnooze = { AlarmRingService.snooze(this) },
+                        onDismiss = { AlarmRingService.dismiss(this, active.key) },
+                        onSnooze = { AlarmRingService.snooze(this, active.key) },
                     )
                 }
             }
@@ -105,13 +117,20 @@ class AlarmRingActivity : ComponentActivity() {
      */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // Only the user's own leaving: never this screen closing itself because its ring is over.
+        if (closing || isFinishing) return
         snoozeFromButton("user leaving (Home button)")
     }
 
+    private fun close() {
+        closing = true
+        finish()
+    }
+
     private fun snoozeFromButton(source: String) {
-        if (RingingState.current.value == null) return
-        Log.i(TAG, "Snoozing: $source")
-        AlarmRingService.snooze(this)
+        val key: AttemptKey = RingingState.active.value?.key ?: return
+        Log.i(TAG, "Snoozing $key: $source")
+        AlarmRingService.snooze(this, key)
     }
 
     override fun onResume() {
@@ -132,14 +151,18 @@ class AlarmRingActivity : ComponentActivity() {
             voiceStatus = "Voice control: microphone permission missing"
             return
         }
-        if (RingingState.current.value == null) return
+        if (RingingState.active.value == null) return
         voiceStatus = "Voice: starting"
         voice = VoiceCommandListener(
             context = this,
             onCommand = { command ->
-                when (command) {
-                    VoiceCommands.Command.DISMISS -> AlarmRingService.dismiss(this)
-                    VoiceCommands.Command.SNOOZE -> AlarmRingService.snooze(this)
+                // The attempt ringing when the word was heard; a stale one is ignored by the service.
+                val key = RingingState.active.value?.key
+                if (key != null) {
+                    when (command) {
+                        VoiceCommands.Command.DISMISS -> AlarmRingService.dismiss(this, key)
+                        VoiceCommands.Command.SNOOZE -> AlarmRingService.snooze(this, key)
+                    }
                 }
             },
             onStatus = { voiceStatus = it },

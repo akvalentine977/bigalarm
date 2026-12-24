@@ -17,6 +17,8 @@ import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import com.akvalentine.bigalarm.alarm.AlarmRingService
+import com.akvalentine.bigalarm.alarm.RingingState
 import com.akvalentine.bigalarm.appGraph
 import com.akvalentine.bigalarm.core.Alarm
 import kotlinx.coroutines.CoroutineScope
@@ -89,8 +91,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Cheap self-healing: make sure the system alarms always match the database.
-        activityScope.launch { appGraph.scheduler.rescheduleAll() }
+        // Cheap self-healing: make sure the system alarms always match the database (this is also
+        // where exact-alarm access that came back is used again), and pick up a ring a process that
+        // died left behind: the ringing service resumes it or reports it missed.
+        val graph = appGraph
+        activityScope.launch {
+            graph.scheduler.rescheduleAll()
+            if (graph.coordinator.hasAttempts() && RingingState.active.value == null) AlarmRingService.resume(this@MainActivity)
+        }
     }
 
     override fun onDestroy() {

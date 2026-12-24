@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.text.SpannableString
 import android.text.Spanned
@@ -20,9 +22,13 @@ import com.akvalentine.bigalarm.BigAlarmApp
 import com.akvalentine.bigalarm.R
 import com.akvalentine.bigalarm.appGraph
 import com.akvalentine.bigalarm.core.Alarm
+import com.akvalentine.bigalarm.core.AttemptKey
 import com.akvalentine.bigalarm.core.Brand
 import com.akvalentine.bigalarm.core.Format
-import com.akvalentine.bigalarm.core.Schedule
+import com.akvalentine.bigalarm.core.RingEffect
+import com.akvalentine.bigalarm.core.RingEvent
+import com.akvalentine.bigalarm.core.RingStep
+import com.akvalentine.bigalarm.core.RingUri
 import com.akvalentine.bigalarm.ui.AlarmRingActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +42,15 @@ import kotlinx.coroutines.launch
  * Foreground service that makes an alarm ring: vibration, optional sound, a wake lock, a
  * high-priority notification with Dismiss/Snooze actions, and the full-screen ringing activity.
  *
+ * It decides nothing itself. Every intent it gets is one event for [RingCoordinator] (a ring that
+ * is due, Dismiss or Snooze for one attempt's key, a restart), and every decision comes back as
+ * effects, which this carries out on the main thread in the order they were decided (see
+ * [RingOutput]). Two alarms in the same minute are two attempts: the second waits in the queue,
+ * and an action names the attempt it is for, so a stop for one never stops the other. What is
+ * ringing and queued is in the database, so when the system restarts this service after its
+ * process died (it is sticky), the ring that was active resumes for the rest of its time or, if
+ * that has passed, is reported missed; nothing rings twice.
+ *
  * Google's docs say Wear OS does not honour full-screen intents, and Android restricts activity
  * launches from the background. Both routes are tried anyway: the notification carries a
  * full-screen request and the service starts the activity directly. On the Galaxy Watch5 (One UI 8
@@ -43,133 +58,151 @@ import kotlinx.coroutines.launch
  * Where the screen does not open, the user taps the notification, or grants the overlay
  * permission over adb (see README).
  */
-class AlarmRingService : Service() {
+class AlarmRingService : Service(), RingOutput {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val main = Handler(Looper.getMainLooper())
     private val ringer by lazy { Ringer(this, scope) }
-    private val queue = ArrayDeque<Long>()
-    /** Id of the alarm being started or ringing; set synchronously so concurrent starts queue up. */
-    private var activeId: Long? = null
-    private var current: Alarm? = null
-    /** True from the moment the ringing alarm is dismissed or snoozed until the next one starts. */
-    private var finishing = false
-    private var autoSilenceJob: Job? = null
+
+    /** Events handed to the coordinator whose decision has not come back yet. Main thread only. */
+    private var inFlight = 0
+    private var sounding: AttemptKey? = null
+    private var shown: AttemptKey? = null
+    private val timeouts = HashMap<AttemptKey, Job>()
+    private val known = HashMap<String, Alarm>()
     private var wakeLock: PowerManager.WakeLock? = null
+    private var stopping = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        appGraph.coordinator.attach(this)
+        // A new service holds no output. If a process that died left a ring behind, this resumes
+        // it or reports it missed before anything else is decided; otherwise it changes nothing.
+        submit { RingEvent.ServiceRestarted(it) }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val key = RingUri.parse(intent?.dataString)
         when (intent?.action) {
-            ACTION_DISMISS -> finishCurrent(snooze = false)
-            ACTION_SNOOZE -> finishCurrent(snooze = true)
             ACTION_START -> {
-                val id = intent?.getLongExtra(AlarmReceiver.EXTRA_ALARM_ID, -1L) ?: -1L
-                if (id >= 0) enqueue(id)
+                // Every startForegroundService() must be answered by startForeground() within seconds.
+                enterForeground()
+                if (key != null) submit { RingEvent.Due(key, it) } else stopIfIdle()
             }
-            else -> if (current == null && queue.isEmpty()) stopSelf()
-        }
-        return START_NOT_STICKY
-    }
-
-    private fun enqueue(alarmId: Long) {
-        // Every startForegroundService() must be answered by startForeground() within seconds,
-        // so call it on each start; with the same id it merely refreshes the notification.
-        startForegroundSafely(current?.let { buildNotification(it) } ?: buildNotification("Alarm", "Loading..."))
-
-        if (activeId != null) {
-            if (activeId != alarmId && alarmId !in queue) {
-                queue.addLast(alarmId)
-                publishState()
-                // Persist "fired" state now so a queued alarm is never lost if the process dies.
-                scope.launch { markFired(alarmId) }
-            }
-            return
-        }
-        begin(alarmId)
-    }
-
-    private fun begin(alarmId: Long) {
-        activeId = alarmId
-        val graph = appGraph
-        scope.launch {
-            val alarm = graph.repository.get(alarmId)
-            if (alarm == null) {
-                Log.w(TAG, "Alarm $alarmId no longer exists")
-                advance()
-                return@launch
-            }
-            markFired(alarmId)
-            current = alarm
-            publishState()
-
-            acquireWakeLocks(indefinite = alarm.ringUntilDismissed)
-            notificationManager().notify(NOTIFICATION_ID, buildNotification(alarm))
-            // An alarm with neither vibration nor sound would be useless, so vibrate at least.
-            ringer.start(vibrate = alarm.vibrate || !alarm.sound, sound = alarm.sound)
-            tryOpenRingingScreen()
-
-            autoSilenceJob?.cancel()
-            autoSilenceJob = if (alarm.ringUntilDismissed) {
-                null
-            } else {
-                val minutes = graph.settings.autoSilenceMinutes.value.coerceIn(1, 60)
-                launch {
-                    delay(minutes * 60_000L)
-                    postMissed(alarm)
-                    finishCurrent(snooze = false)
+            ACTION_RESUME -> enterForeground()
+            ACTION_DISMISS -> if (key != null) submit { RingEvent.UserDismiss(key, it) }
+            ACTION_SNOOZE -> if (key != null) {
+                // The alarm's own snooze length, or the app's default, as before.
+                val graph = appGraph
+                val minutes: suspend () -> Int = {
+                    graph.repository.byUuid(key.alarmUuid)?.let(graph.settings::effectiveSnoozeMinutes) ?: graph.settings.snoozeMinutes.value
                 }
+                submit(minutes) { m, now -> RingEvent.UserSnooze(key, m, now) }
             }
+            // A sticky restart after the process died: onCreate has already asked what to resume.
+            else -> Unit
         }
+        return START_STICKY
     }
 
-    /** Writes the post-fire state (one-offs switch off, snooze cleared) and registers the next ring. */
-    private suspend fun markFired(alarmId: Long) {
-        val graph = appGraph
-        val alarm = graph.repository.get(alarmId) ?: return
-        graph.repository.upsert(Schedule.afterFiring(alarm))
-        graph.scheduler.rescheduleAll()
-    }
+    private fun submit(event: (now: Long) -> RingEvent) = submit(prepare = { }) { _, now -> event(now) }
 
-    private fun finishCurrent(snooze: Boolean) {
-        val alarm = current
-        if (alarm == null) {
-            // Nothing loaded yet (or already finished): just move on.
-            if (activeId == null) advance()
-            return
-        }
-        // A second request for the same ring (double tap, or a button press followed by the
-        // "user is leaving" signal) must not advance the queue twice.
-        if (finishing) return
-        finishing = true
-        autoSilenceJob?.cancel()
-        ringer.stop()
-        val graph = appGraph
+    /** Hands one event to the coordinator; [prepare] reads what the event needs first. */
+    private fun <T> submit(prepare: suspend () -> T, event: (T, Long) -> RingEvent) {
+        inFlight++
         scope.launch {
-            if (snooze) {
-                graph.actions.snooze(alarm.id, graph.settings.effectiveSnoozeMinutes(alarm))
+            try {
+                val value = prepare()
+                appGraph.coordinator.dispatch { now -> event(value, now) }
+            } catch (e: Exception) {
+                Log.e(TAG, "Ringing decision failed", e)
+            } finally {
+                inFlight--
+                stopIfIdle()
             }
-            advance()
         }
     }
 
-    /** Starts the next queued alarm, or shuts the service down. */
-    private fun advance() {
-        finishing = false
-        current = null
-        activeId = null
-        val next = queue.removeFirstOrNull()
-        if (next != null) {
-            publishState()
-            begin(next)
-        } else {
-            publishState()
+    /** Called by the coordinator while it holds its lock, on any thread: carried out in order on the main thread. */
+    override fun deliver(step: RingStep, alarms: Map<String, Alarm>) {
+        main.post { apply(step, alarms) }
+    }
+
+    private fun apply(step: RingStep, alarms: Map<String, Alarm>) {
+        if (stopping) return
+        known.putAll(alarms)
+        for (effect in step.effects) {
+            when (effect) {
+                is RingEffect.StartOutput -> startOutput(effect.key)
+                is RingEffect.StopOutput -> if (sounding == effect.key) {
+                    ringer.stop()
+                    releaseWakeLocks()
+                    sounding = null
+                }
+                is RingEffect.ShowNotification -> known[effect.key.alarmUuid]?.let { alarm ->
+                    shown = effect.key
+                    startForegroundSafely(buildNotification(effect.key, alarm))
+                }
+                is RingEffect.CancelNotification -> if (shown == effect.key) shown = null
+                is RingEffect.OpenScreen -> tryOpenRingingScreen(effect.key)
+                // The ringing screen follows RingingState (Publish) and closes when its attempt is no longer active.
+                is RingEffect.CloseScreen -> Unit
+                is RingEffect.ScheduleTimeout -> {
+                    timeouts.remove(effect.key)?.cancel()
+                    val key = effect.key
+                    timeouts[key] = scope.launch {
+                        delay((effect.at - System.currentTimeMillis()).coerceAtLeast(0))
+                        submit { RingEvent.Timeout(key, it) }
+                    }
+                }
+                is RingEffect.CancelTimeout -> timeouts.remove(effect.key)?.cancel()
+                is RingEffect.PostMissed -> known[effect.key.alarmUuid]?.let(::postMissed)
+                is RingEffect.Publish ->
+                    RingingState.set(effect.active?.let { key -> known[key.alarmUuid]?.let { Ringing(key, it) } }, effect.queued)
+                RingEffect.StopService -> stopIfIdle()
+                else -> Unit
+            }
+        }
+    }
+
+    private fun startOutput(key: AttemptKey) {
+        val alarm = known[key.alarmUuid] ?: return
+        acquireWakeLocks(indefinite = alarm.ringUntilDismissed)
+        // An alarm with neither vibration nor sound would be useless, so vibrate at least.
+        ringer.start(vibrate = alarm.vibrate || !alarm.sound, sound = alarm.sound)
+        sounding = key
+        Log.i(TAG, "Ringing $key")
+    }
+
+    /**
+     * Stops the service once nothing is due and no decision is on its way. What is due is read
+     * from the database under the coordinator's lock, so a decision being made right now is seen.
+     */
+    private fun stopIfIdle() {
+        if (inFlight > 0 || stopping) return
+        scope.launch {
+            val due = try {
+                appGraph.coordinator.hasAttempts()
+            } catch (e: Exception) {
+                true
+            }
+            if (due || inFlight > 0 || stopping) return@launch
+            stopping = true
+            RingingState.set(null, 0)
+            ringer.stop()
             releaseWakeLocks()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
     }
 
-    private fun publishState() = RingingState.set(current, queue.size)
+    private fun enterForeground() {
+        val key = shown
+        val alarm = key?.let { known[it.alarmUuid] }
+        startForegroundSafely(if (key != null && alarm != null) buildNotification(key, alarm) else placeholderNotification())
+    }
 
     private fun startForegroundSafely(notification: Notification) {
         try {
@@ -186,34 +219,34 @@ class AlarmRingService : Service() {
 
     // NEW_TASK is required when starting an activity from a service; the activity is excluded from recents.
     @SuppressLint("WearRecents")
-    private fun tryOpenRingingScreen() {
+    private fun tryOpenRingingScreen(key: AttemptKey) {
         // NO_USER_ACTION: this launch is not the user leaving whatever is on screen, so it must not
         // trigger onUserLeaveHint (which the ringing screen itself treats as a Home-button press).
         val intent = Intent(this, AlarmRingActivity::class.java)
+            .setData(key.uri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
         // The system may silently block this while the app is in the background; see the class comment.
         runCatching { startActivity(intent) }.onFailure { Log.w(TAG, "Could not open ringing screen", it) }
     }
 
-    private fun buildNotification(alarm: Alarm): Notification {
-        val is24h = DateFormat.is24HourFormat(this)
-        val settings = appGraph.settings
-        return buildNotification(
-            settings.displayName(alarm),
-            Format.time(alarm.hour, alarm.minute, is24h),
-            settings.effectiveSnoozeMinutes(alarm),
-        )
-    }
+    private fun placeholderNotification(): Notification =
+        Notification.Builder(this, BigAlarmApp.CHANNEL_RINGING)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Alarm")
+            .setContentText("Loading...")
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setColor(Brand.YELLOW_ARGB)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
 
-    private fun buildNotification(
-        title: String,
-        text: String,
-        snoozeMinutes: Int = appGraph.settings.snoozeMinutes.value,
-    ): Notification {
+    /** The notification of attempt [key]: its buttons name that attempt, so a late tap cannot act on another. */
+    private fun buildNotification(key: AttemptKey, alarm: Alarm): Notification {
+        val settings = appGraph.settings
         val open = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, AlarmRingActivity::class.java),
+            Intent(this, AlarmRingActivity::class.java).setData(key.uri()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         // The buttons the watch shows for these actions are drawn by the watch. All an app supplies
@@ -221,8 +254,8 @@ class AlarmRingService : Service() {
         val icon = Icon.createWithResource(this, R.drawable.ic_notification).setTint(Brand.YELLOW_ARGB)
         return Notification.Builder(this, BigAlarmApp.CHANNEL_RINGING)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(settings.displayName(alarm))
+            .setContentText(Format.time(alarm.hour, alarm.minute, DateFormat.is24HourFormat(this)))
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             // The notification panel is drawn by the watch, not by this app, so colour is a request:
@@ -234,12 +267,12 @@ class AlarmRingService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .setFullScreenIntent(open, true)
-            .addAction(Notification.Action.Builder(icon, accented("Dismiss"), servicePendingIntent(ACTION_DISMISS, 1)).build())
+            .addAction(Notification.Action.Builder(icon, accented("Dismiss"), commandIntent(this, ACTION_DISMISS, key)).build())
             .addAction(
                 Notification.Action.Builder(
                     icon,
-                    accented("Snooze $snoozeMinutes min"),
-                    servicePendingIntent(ACTION_SNOOZE, 2),
+                    accented("Snooze ${settings.effectiveSnoozeMinutes(alarm)} min"),
+                    commandIntent(this, ACTION_SNOOZE, key),
                 ).build(),
             )
             .build()
@@ -250,14 +283,6 @@ class AlarmRingService : Service() {
         SpannableString(text).apply {
             setSpan(ForegroundColorSpan(Brand.YELLOW_ARGB), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-
-    private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent =
-        PendingIntent.getService(
-            this,
-            requestCode,
-            Intent(this, AlarmRingService::class.java).setAction(action),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
 
     private fun postMissed(alarm: Alarm) {
         val notification = Notification.Builder(this, BigAlarmApp.CHANNEL_MISSED)
@@ -295,14 +320,13 @@ class AlarmRingService : Service() {
     private fun notificationManager() = getSystemService(NotificationManager::class.java)
 
     override fun onDestroy() {
-        autoSilenceJob?.cancel()
+        appGraph.coordinator.detach(this)
+        timeouts.values.forEach { it.cancel() }
+        timeouts.clear()
         ringer.stop()
         releaseWakeLocks()
-        current = null
-        activeId = null
-        finishing = false
-        queue.clear()
-        publishState()
+        sounding = null
+        RingingState.set(null, 0)
         scope.cancel()
         super.onDestroy()
     }
@@ -311,6 +335,8 @@ class AlarmRingService : Service() {
         const val ACTION_START = "com.akvalentine.bigalarm.action.START_RINGING"
         const val ACTION_DISMISS = "com.akvalentine.bigalarm.action.DISMISS"
         const val ACTION_SNOOZE = "com.akvalentine.bigalarm.action.SNOOZE"
+        /** Start (or keep) the service to resume a ring a process that died left behind. */
+        const val ACTION_RESUME = "com.akvalentine.bigalarm.action.RESUME_RINGING"
 
         private const val TAG = "AlarmRingService"
         private const val NOTIFICATION_ID = 1
@@ -320,12 +346,36 @@ class AlarmRingService : Service() {
         private const val INDEFINITE_RING_MILLIS = 12 * 60 * 60_000L
         private const val SCREEN_ON_MILLIS = 15_000L
 
-        fun dismiss(context: Context) = context.startService(
-            Intent(context, AlarmRingService::class.java).setAction(ACTION_DISMISS),
-        )
+        /** The intent that hands a due attempt [key] to the service; explicit, with the key as its data. */
+        fun startIntent(context: Context, key: AttemptKey): Intent =
+            Intent(context, AlarmRingService::class.java).setAction(ACTION_START).setData(key.uri())
 
-        fun snooze(context: Context) = context.startService(
-            Intent(context, AlarmRingService::class.java).setAction(ACTION_SNOOZE),
-        )
+        /**
+         * The command [action] (Dismiss or Snooze) for attempt [key]. The one path for every source:
+         * the notification's buttons, the ringing screen, the physical buttons and voice. Explicit,
+         * immutable, and distinct per attempt by its data.
+         */
+        fun commandIntent(context: Context, action: String, key: AttemptKey): PendingIntent =
+            PendingIntent.getService(
+                context,
+                0,
+                Intent(context, AlarmRingService::class.java).setAction(action).setData(key.uri()),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+
+        fun dismiss(context: Context, key: AttemptKey) = command(context, ACTION_DISMISS, key)
+
+        fun snooze(context: Context, key: AttemptKey) = command(context, ACTION_SNOOZE, key)
+
+        private fun command(context: Context, action: String, key: AttemptKey) {
+            context.startService(Intent(context, AlarmRingService::class.java).setAction(action).setData(key.uri()))
+        }
+
+        /** Starts the service to resume or report a ring left behind; harmless if it is running. */
+        fun resume(context: Context) {
+            runCatching {
+                context.startForegroundService(Intent(context, AlarmRingService::class.java).setAction(ACTION_RESUME))
+            }.onFailure { Log.w(TAG, "Could not start the ringing service to resume", it) }
+        }
     }
 }

@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.WindowManager
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.SemanticsMatcher
@@ -202,18 +203,23 @@ class BackupTestHarness(private val compose: ComposeTestRule) {
     }
 
     /**
-     * Whether the released fire PendingIntent for [alarmId] exists, built from literals only. A
-     * cancelled alarm's PendingIntent lives on, so this proves a registration only for an id that
-     * was never used before (a newly added row).
+     * Whether the fire PendingIntent of the attempt alarm [alarmId] is recorded as registered for
+     * exists, built from literals only: since part B of milestone 3 a registration's identity is
+     * its attempt's key as data URI (`bigalarm://ring/<uuid>/<generation>/<instant>/<round>`,
+     * request code 0), and a cancelled one's PendingIntent is cancelled with it.
      */
-    fun registered(alarmId: Long): Boolean =
-        PendingIntent.getBroadcast(
+    fun registered(alarmId: Long): Boolean {
+        val uuid = runBlocking { graph.repository.getStored(alarmId) }?.identity?.uuid ?: return false
+        val key = runBlocking { graph.repository.registrations() }[uuid]?.key ?: return false
+        return PendingIntent.getBroadcast(
             context,
-            alarmId.toInt(),
+            0,
             Intent("com.akvalentine.bigalarm.action.FIRE")
-                .setComponent(ComponentName(context.packageName, "com.akvalentine.bigalarm.alarm.AlarmReceiver")),
+                .setComponent(ComponentName(context.packageName, "com.akvalentine.bigalarm.alarm.AlarmReceiver"))
+                .setData(Uri.parse("bigalarm://ring/$uuid/${key.root.generation}/${key.root.nominalAt}/${key.round}")),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
         ) != null
+    }
 
     /** Saves the screen as [fileName] where the test runner collects extra output, if it gave a place. */
     fun savePicture(fileName: String) {

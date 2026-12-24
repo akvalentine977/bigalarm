@@ -2,6 +2,10 @@ package com.akvalentine.bigalarm.data
 
 import com.akvalentine.bigalarm.core.Alarm
 import com.akvalentine.bigalarm.core.AlarmIdentity
+import com.akvalentine.bigalarm.core.Registration
+import com.akvalentine.bigalarm.core.RingDefinition
+import com.akvalentine.bigalarm.core.RingEffect
+import com.akvalentine.bigalarm.core.RingState
 import com.akvalentine.bigalarm.core.StoredAlarm
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -30,15 +34,14 @@ class AlarmRepository(private val dao: AlarmDao) {
     suspend fun getStored(id: Long): StoredAlarm? = dao.get(id)?.toStored()
 
     /**
-     * Writes [alarm] and leaves the stored identity as it is: the bookkeeping write after an alarm
-     * fires. Returns the id. A row that does not exist (a new alarm, or one deleted meanwhile) is
-     * inserted, as it always was, and then needs an identity of its own: it gets a new uuid at
-     * revision 1, with no origin, since no user made it. The app's own new alarms go through
-     * [store] instead.
+     * Writes [alarm] and leaves the stored identity as it is: a bookkeeping write. Returns the id.
+     * A new alarm (id 0) is inserted with an identity of its own: a new uuid at revision 1, with no
+     * origin, since no user made it; the app's own new alarms go through [store] instead. A row
+     * that is gone (deleted meanwhile) is not brought back: nothing is written and 0 is returned.
      */
     suspend fun upsert(alarm: Alarm): Long {
         val stamped = stamped(alarm)
-        if (stamped.id != 0L && dao.updateDefinition(AlarmEntity.from(stamped).definition()) > 0) return stamped.id
+        if (stamped.id != 0L) return if (dao.updateDefinition(AlarmEntity.from(stamped).definition()) > 0) stamped.id else 0L
         return store(stamped, AlarmIdentity.first(UUID.randomUUID().toString(), origin = "", pinnedEpochDay = null))
     }
 
@@ -71,4 +74,35 @@ class AlarmRepository(private val dao: AlarmDao) {
         dao.setEnabledByUser(id, enabled, origin, pinnedEpochDay)
 
     suspend fun setSnoozed(id: Long, untilEpochMillis: Long) = dao.setSnoozed(id, untilEpochMillis)
+
+    // ---- The bookkeeping of rings (schema version 3) ----
+
+    /** Every alarm as the ringing rules see it, in the list's order. */
+    suspend fun ringDefinitions(): List<RingDefinition> = dao.getAll().map { it.toRingDefinition() }
+
+    /** Everything the ringing decisions depend on, as persisted now. */
+    suspend fun ringState(): RingState = RingState(
+        definitions = dao.getAll().filter { it.uuid.isNotEmpty() }.associate { it.uuid to it.toRingDefinition() },
+        attempts = dao.getAttempts().map { it.toAttempt() }.sortedWith(compareBy({ !it.active }, { it.seq })),
+    )
+
+    /** Carries out the persistent effects of one ringing decision, in one transaction. */
+    suspend fun applyRing(effects: List<RingEffect>) = dao.applyRing(effects.filter { it.persistent })
+
+    /** True while any attempt is due: ringing or queued, in this process or one that died. */
+    suspend fun hasAttempts(): Boolean = dao.getAttempts().isNotEmpty()
+
+    /** The alarm with [uuid] as the user sees it, or null. */
+    suspend fun byUuid(uuid: String): Alarm? = dao.getAll().firstOrNull { it.uuid == uuid }?.toAlarm()
+
+    /** Records the occurrence at [nominalAt] as consumed (expired): an update only, never an insert. */
+    suspend fun markConsumed(uuid: String, generation: Long, nominalAt: Long) = dao.markConsumed(uuid, generation, nominalAt)
+
+    /** The attempt each alarm is registered with the system for, by alarm uuid. */
+    suspend fun registrations(): Map<String, Registration> =
+        dao.getRegistrations().associate { it.alarmUuid to it.toRegistration() }
+
+    suspend fun putRegistration(registration: Registration) = dao.putRegistration(RingRegistrationEntity.from(registration))
+
+    suspend fun removeRegistration(uuid: String) = dao.removeRegistration(uuid)
 }

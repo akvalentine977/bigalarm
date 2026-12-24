@@ -6,8 +6,12 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.akvalentine.bigalarm.core.Alarm
 import com.akvalentine.bigalarm.core.AlarmIdentity
+import com.akvalentine.bigalarm.core.AttemptKey
+import com.akvalentine.bigalarm.core.OccurrenceKey
+import com.akvalentine.bigalarm.core.PendingSnooze
 import com.akvalentine.bigalarm.core.Repeat
 import com.akvalentine.bigalarm.core.RepeatType
+import com.akvalentine.bigalarm.core.RingDefinition
 import com.akvalentine.bigalarm.core.StoredAlarm
 
 /** Room row for an alarm. Kept separate from the pure-Kotlin [Alarm] so the core stays testable. */
@@ -37,8 +41,30 @@ data class AlarmEntity(
     @ColumnInfo(defaultValue = "0") val generation: Long = 0,
     @ColumnInfo(defaultValue = "''") val origin: String = "",
     val pinnedEpochDay: Long? = null,
+    // Also schema version 3: the bookkeeping of rings (see RingDefinition), kept apart from the
+    // user's on/off intent in `enabled`. consumedThrough is the nominal instant of the last
+    // occurrence of generation consumedGeneration that rang or expired; it counts only while that
+    // is still the alarm's generation. snoozeRootAt and snoozeRound name the attempt a pending
+    // snooze (snoozedUntil) is: the occurrence it belongs to and which snooze of it this is.
+    val consumedGeneration: Long? = null,
+    val consumedThrough: Long? = null,
+    val snoozeRootAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val snoozeRound: Int = 0,
 ) {
-    fun toAlarm(): Alarm = Alarm(
+    /** The last consumed occurrence of the alarm's current generation, or null. */
+    private val consumedNow: Long? get() = if (consumedGeneration == generation) consumedThrough else null
+
+    /**
+     * True for a one-off whose occurrence has rung or expired in this generation. It is shown and
+     * exported as off, as the app always has; the user's switch itself is left as it was.
+     */
+    val finishedOneOff: Boolean get() = repeatTypeOf(repeatType) == RepeatType.ONCE && consumedNow != null
+
+    /** The alarm as the user sees it: a finished one-off reads as switched off. */
+    fun toAlarm(): Alarm = toIntendedAlarm().copy(enabled = enabled && !finishedOneOff)
+
+    /** The alarm with `enabled` as the user last set it, for the ringing rules. */
+    fun toIntendedAlarm(): Alarm = Alarm(
         id = id,
         name = name,
         hour = hour,
@@ -67,6 +93,18 @@ data class AlarmEntity(
     )
 
     fun toStored(): StoredAlarm = StoredAlarm(toAlarm(), toIdentity())
+
+    /** What the ringing rules know of this alarm. */
+    fun toRingDefinition(): RingDefinition = RingDefinition(
+        id = id,
+        uuid = uuid,
+        generation = generation,
+        alarm = toIntendedAlarm(),
+        consumedThrough = consumedNow,
+        snooze = snoozedUntil?.let { until ->
+            PendingSnooze(AttemptKey(OccurrenceKey(uuid, generation, snoozeRootAt ?: until), maxOf(1, snoozeRound)), until)
+        },
+    )
 
     /** The columns an [Alarm] describes, for a write that must leave the identity as it is. */
     fun definition(): AlarmDefinition = AlarmDefinition(
@@ -105,9 +143,12 @@ data class AlarmEntity(
             createdAt = alarm.createdAt,
             snoozeMinutes = alarm.snoozeMinutes,
             ringUntilDismissed = alarm.ringUntilDismissed,
+            // A snooze written this way is its own occurrence, as a snooze migrated from version 2 is.
+            snoozeRootAt = alarm.snoozedUntil,
+            snoozeRound = if (alarm.snoozedUntil != null) 1 else 0,
         )
 
-        /** A row for [alarm] with [identity]. */
+        /** A row for [alarm] with [identity]: a user's write, so a new generation with nothing consumed yet. */
         fun from(alarm: Alarm, identity: AlarmIdentity): AlarmEntity = from(alarm).copy(
             uuid = identity.uuid,
             revision = identity.revision,

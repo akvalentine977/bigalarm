@@ -54,13 +54,14 @@ class AlarmDatabaseCharacterizationTest {
         }
         val sqlite = db.openHelper.readableDatabase
         // Plan milestone 3, item 1 ("Add explicit 2→3 migration"): version 3 adds the identity
-        // columns and the deleted_alarms table, so the version, the identity hash and the column
-        // list change. The installed app's version 2 is kept in shared/schemas/.../2.json, and
-        // shared's AlarmMigrationTest migrates it.
+        // columns and the deleted_alarms table, and (items 3 to 5, part B) the bookkeeping of rings:
+        // four columns and the ring_attempts and ring_registrations tables. So the version, the
+        // identity hash and the column list change. The installed app's version 2 is kept in
+        // shared/schemas/.../2.json, and shared's AlarmMigrationTest migrates it.
         assertEquals("schema version", 3, sqlite.version)
         sqlite.query("SELECT identity_hash FROM room_master_table WHERE id = 42").use { c ->
             assertTrue("room_master_table has the row", c.moveToFirst())
-            assertEquals("identity hash", "182ac9e758df23be30a1e3bc9b122bea", c.getString(0))
+            assertEquals("identity hash", "0e21f7b9f0b576edd9e90081a1600138", c.getString(0))
         }
         val columns = mutableListOf<String>()
         sqlite.query("PRAGMA table_info(`alarms`)").use { c ->
@@ -73,6 +74,7 @@ class AlarmDatabaseCharacterizationTest {
                 "id", "name", "hour", "minute", "enabled", "repeatType", "daysMask", "intervalDays",
                 "anchorEpochDay", "vibrate", "sound", "snoozedUntil", "createdAt", "snoozeMinutes",
                 "ringUntilDismissed", "uuid", "revision", "generation", "origin", "pinnedEpochDay",
+                "consumedGeneration", "consumedThrough", "snoozeRootAt", "snoozeRound",
             ),
             columns,
         )
@@ -91,7 +93,9 @@ class AlarmDatabaseCharacterizationTest {
         val id = dao.upsert(row("Snoozy").copy(enabled = false))
         dao.setSnoozed(id, 1_234L)
         dao.get(id)!!.let {
-            assertTrue("snooze switches on", it.enabled)
+            // Plan milestone 3, item 5: "A one-off can appear off but still have a pending snooze";
+            // a snooze is bookkeeping and no longer switches the alarm on.
+            assertEquals("snooze leaves the switch as it was", false, it.enabled)
             assertEquals(1_234L, it.snoozedUntil)
         }
         dao.setEnabled(id, true)

@@ -38,8 +38,9 @@ glasses and it stops at 15 alarms.
 - **Ringing.** A foreground service vibrates in a loop, optionally plays the watch's alarm ringtone
   (or synthesised beeps if the watch has none), wakes the screen, and posts a high-priority
   notification with Dismiss and Snooze actions. Two alarms firing at the same minute queue up
-  instead of overwriting each other. After a configurable time the alarm gives up and posts a
-  "Missed" notification.
+  instead of overwriting each other, and every button, key and voice command names the ring it
+  was meant for, so a stop for one never stops the other. After a configurable time the alarm
+  gives up and posts a "Missed" notification. See "How a ring is identified" below.
 - **Fast entry.** Names are typed or dictated with the watch's own input method. Names already used
   by other alarms are offered as one-tap choices. Any alarm can be duplicated.
 - **Export and import (tried on an emulator only, not yet on the watch).** Settings, Export alarms
@@ -317,23 +318,76 @@ read a new file too. `core/AlarmBackup.kt` (in `shared`) reads and writes it, an
 
 ## Alarm identity
 
-**Emulator only, database version 3, not final and not on the watch.**
+**Emulator only, database version 3, not on the watch.**
 
 Every alarm has an identity besides its row id (`core/AlarmIdentity.kt`): a random UUID that is
 given when the alarm is created and never changes, a revision counting the changes made to it, a
-generation that starts anew with each change (a ring will later belong to one generation), the
-origin of the last change, and, for an undated one-off that is switched on, the day it is for.
+generation that starts anew with each change (every ring belongs to one generation, see below),
+the origin of the last change, and, for an undated one-off that is switched on, the day it is for.
 Nothing matches alarms by name, row id or time; two alarms that look the same have two uuids, and
 a duplicate gets a new one. Saving, duplicating, the list's switch and deleting maintain it
 (`alarm/AlarmActions.kt`); a delete leaves a record of the deleted uuid in the table
-`deleted_alarms`, written in the same transaction. Firing, snoozing and the switching off of a
-one-off whose time has passed are bookkeeping and leave it alone. A Save that changes nothing now
-writes nothing. Nothing rings by these values yet: they are kept for the phone companion, which
-will need to tell alarms apart and order changes.
+`deleted_alarms`, written in the same transaction. Ringing, snoozing and the expiry of a one-off
+whose time has passed are bookkeeping and leave it alone. A Save that changes nothing writes
+nothing.
 
 The origin is a random id for this install of the app (`data/DeviceOrigin.kt`), kept in a file in
 the app's no-backup folder: it survives an update but is not carried over by a backup or a
 device-to-device transfer, so a restored install makes its own.
+
+## How a ring is identified
+
+**Emulator only, database version 3, not on the watch.** Sound, vibration, the physical buttons,
+waking the screen and what One UI Watch does with all of this are not verified by any of it.
+
+Each time an alarm is due is an occurrence, named by its key: the alarm's uuid, its generation and
+the instant it was registered for (`core/Ringing.kt`). A snooze keeps the key of the occurrence it
+belongs to and adds a round (the first snooze is round 1), so every ring attempt has a key of its
+own. The key is worked out when the attempt is registered with AlarmManager and travels in the
+data URI of every intent of that ring, `bigalarm://ring/<uuid>/<generation>/<instant>/<round>`:
+the registration (an explicit broadcast to `AlarmReceiver` with the action
+`com.akvalentine.bigalarm.action.FIRE`, as before), the ringing service, the notification's
+Dismiss and Snooze buttons and the ringing screen. It is never made from the time a ring arrives.
+Each registration is therefore a PendingIntent of its own: two alarms in the same minute are two
+registrations, and cancelling one cancels its PendingIntent too. The releases before database
+version 3 registered one PendingIntent per row id instead; the first reschedule after the update
+cancels those, for every alarm, before it registers the new ones.
+
+Every decision about ringing is made in one place, `core/RingReducer.kt` (pure Kotlin, tested on
+the JVM), one event at a time (`alarm/RingCoordinator.kt` holds one lock for the decision, its
+database writes and the reschedule that follows), and its result is in the database before
+anything is played. A ring attempt is, in turn:
+
+- **not due yet**: registered with AlarmManager (the table `ring_registrations` records which
+  attempt each alarm is registered for), or a pending snooze;
+- **ringing**: output on, notification shown, screen opened, the auto-silence timer running;
+- **queued** behind the one that rings, with nothing of its own on yet;
+- **over**: dismissed, snoozed (its next round is then the pending snooze), timed out (reported
+  missed; a timeout is not a dismiss), or withdrawn because the user switched the alarm off,
+  deleted or changed it.
+
+When a ring is due its occurrence is recorded as consumed at once (columns `consumedGeneration` and
+`consumedThrough`), the attempt is stored as ringing or queued (table `ring_attempts`), and the
+alarm's next attempt is registered. A delivery of an attempt that is already ringing, queued or
+consumed, of an older generation, or of a deleted or switched-off alarm rings nothing. Dismiss
+ends that occurrence, including its pending snooze; Snooze acts on exactly the attempt it names.
+An action for an attempt that is not ringing (a late tap on an old notification, a key press as
+the next alarm takes over) does nothing to the one that is. The ringing service, the receiver and
+the screen only carry out what was decided.
+
+Consumption is kept apart from the switch: the switch is the user's own. A one-off that has rung,
+or whose date has passed, is shown and exported as switched off, as before, but its switch,
+revision and generation are left as the user set them; switching it on again or editing it starts
+a new generation, which has rung nothing yet. A one-off that has rung can show as off and still
+have a pending snooze ("· snoozed" in its row).
+
+A ring that is due but not yet delivered stays registered until its auto-silence time has passed,
+so a reschedule at that moment (opening the app, a time change) cannot skip it; after that it is
+over and is not replayed. If the process dies while an alarm rings, the system restarts the
+service and the ring continues for the rest of its time, or, if that has passed, is reported
+missed; a ring that was decided but never started is played then. Every start of the process, a
+reboot, an app update, a clock or time-zone change and opening the app reconcile the
+registrations with the database.
 
 ## The ringing screen opening by itself
 
@@ -371,9 +425,13 @@ of `allow`.
 
 ```
 AlarmManager.setAlarmClock ──► AlarmReceiver ──► AlarmRingService (foreground, type systemExempted)
+   (one PendingIntent per ring attempt,               │ every event ▲ effects, in order
+    its key in the data URI)                          ▼             │
+                                              RingCoordinator ── RingReducer (pure: state + event
+                                                     │                ──► state + effects)
                                                      ├─ Ringer: vibration loop, ringtone or tones
                                                      ├─ wake lock, screen on
-                                                     ├─ notification: Dismiss / Snooze actions
+                                                     ├─ notification: Dismiss / Snooze for one key
                                                      └─ RingingState ──► AlarmRingActivity (big text)
 Room (alarms.db) ◄──► AlarmRepository ◄──► AlarmActions ──► AlarmScheduler.rescheduleAll()
 ```
@@ -383,18 +441,20 @@ rest in `app`.
 
 - `core/` is pure Kotlin: `Alarm`, `Repeat`, `Schedule.nextTrigger()`, `Format`, `NameFormat`
   (abbreviations and capitals), `VoiceCommands` (what counts as "stop" or "snooze"), `Edits` (an
-  edited inactive alarm becomes active), `AlarmBackup` (the export file's format) and `ImportRule`
-  (what an import adds). Unit-tested.
+  edited inactive alarm becomes active), `AlarmBackup` (the export file's format), `ImportRule`
+  (what an import adds), and the keys of rings, which attempt each alarm is registered for
+  (`Ringing.kt`) and every ringing decision (`RingReducer.kt`). Unit-tested.
 - Build: AGP 9 built-in Kotlin (no `kotlin-android` plugin), Compose compiler plugin matched to the
   bundled Kotlin version, KSP 2.3.x for Room (older KSP releases are incompatible with built-in
   Kotlin's source-set rules).
 - `data/` is Room (in `shared`) plus a SharedPreferences-backed `Settings` (in `app`: its values
   are the watch's own).
 - `alarm/` is scheduling and ringing. Every write goes through `AlarmActions`, which re-registers
-  all system alarms afterwards, so the database and AlarmManager never drift apart. `AlarmActions`
-  and `AlarmScheduler` are in `shared`; the receiver, the ringing service and everything that
-  makes a sound or a screen are in `app`, which also supplies the PendingIntents the scheduler
-  registers (`WatchAlarmIntents`).
+  all system alarms afterwards, so the database and AlarmManager never drift apart, and tells the
+  ringing decisions (`RingCoordinator`) about a switch-off, a delete or a change. `AlarmActions`,
+  `AlarmScheduler` and `RingCoordinator` are in `shared`; the receiver, the ringing service and
+  everything that makes a sound or a screen are in `app`, which also supplies the PendingIntents
+  the scheduler registers (`WatchAlarmIntents`).
 - `ui/` is Compose for Wear OS Material 3 with swipe-to-dismiss navigation. Editing happens on an
   in-memory draft (`EditDraft`) and is written only on Save.
 
@@ -409,7 +469,7 @@ so updates keep existing alarms. There is no destructive fallback: a database th
 migrate stops it from opening rather than being emptied. The schema of every version is checked in
 under `shared/schemas/` (version 1 generated by Room from the entity of the app's first commit,
 versions 2 and 3 from the code of their time), and the migration tests build the old versions from
-there. The current version is 3; see "Alarm identity".
+there. The current version is 3; see "Alarm identity" and "How a ring is identified".
 
 ## How changes land
 

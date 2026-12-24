@@ -4,6 +4,8 @@ import com.akvalentine.bigalarm.data.AlarmDao
 import com.akvalentine.bigalarm.data.AlarmDefinition
 import com.akvalentine.bigalarm.data.AlarmEntity
 import com.akvalentine.bigalarm.data.DeletedAlarmEntity
+import com.akvalentine.bigalarm.data.RingAttemptEntity
+import com.akvalentine.bigalarm.data.RingRegistrationEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -14,8 +16,9 @@ import kotlinx.coroutines.flow.map
  * update, and the UPDATE queries do what their SQL in [AlarmDao] says. The uuid is unique as in
  * the real table: an upsert of a new row whose uuid another row has writes nothing and returns -1
  * (Room's insert fails, and its fallback update finds no row), and an update to another row's
- * uuid throws. [deleteWithTombstone] runs as a transaction: if anything in it throws, every row
- * and tombstone is put back as it was.
+ * uuid throws. [deleteWithTombstone] and [applyRing] run as transactions: if anything in them
+ * throws, every row, tombstone, attempt and registration is put back as it was. The ring
+ * bookkeeping queries do what their SQL in [AlarmDao] says.
  */
 class FakeAlarmDao : AlarmDao {
     private val rows = MutableStateFlow<Map<Long, AlarmEntity>>(emptyMap())
@@ -102,7 +105,7 @@ class FakeAlarmDao : AlarmDao {
 
     override suspend fun setEnabled(id: Long, enabled: Boolean) {
         record("setEnabled $id $enabled")
-        rows.value[id]?.let { rows.value = rows.value + (id to it.copy(enabled = enabled, snoozedUntil = null)) }
+        rows.value[id]?.let { rows.value = rows.value + (id to it.copy(enabled = enabled, snoozedUntil = null, snoozeRootAt = null, snoozeRound = 0)) }
     }
 
     override suspend fun setEnabledByUser(id: Long, enabled: Boolean, origin: String, pinnedEpochDay: Long?) {
@@ -111,6 +114,10 @@ class FakeAlarmDao : AlarmDao {
             val switched = it.copy(
                 enabled = enabled,
                 snoozedUntil = null,
+                snoozeRootAt = null,
+                snoozeRound = 0,
+                consumedGeneration = null,
+                consumedThrough = null,
                 revision = it.revision + 1,
                 generation = it.generation + 1,
                 origin = origin,
@@ -122,7 +129,90 @@ class FakeAlarmDao : AlarmDao {
 
     override suspend fun setSnoozed(id: Long, until: Long) {
         record("setSnoozed $id")
-        rows.value[id]?.let { rows.value = rows.value + (id to it.copy(enabled = true, snoozedUntil = until)) }
+        rows.value[id]?.let { rows.value = rows.value + (id to it.copy(snoozedUntil = until, snoozeRootAt = until, snoozeRound = 1)) }
+    }
+
+    // ---- The bookkeeping of rings ----
+
+    private val attempts = MutableStateFlow<Map<List<Any>, RingAttemptEntity>>(emptyMap())
+    private val registrationRows = MutableStateFlow<Map<String, RingRegistrationEntity>>(emptyMap())
+
+    /** The registrations recorded, by alarm uuid. */
+    val registrations: Map<String, RingRegistrationEntity> get() = registrationRows.value
+
+    /** The due attempts, in queue order. */
+    val attemptRows: List<RingAttemptEntity> get() = attempts.value.values.sortedBy { it.seq }
+
+    private fun RingAttemptEntity.id(): List<Any> = listOf(alarmUuid, generation, nominalAt, round)
+
+    private fun updateWhere(uuid: String, write: String, change: (AlarmEntity) -> AlarmEntity?): Int {
+        record(write)
+        var n = 0
+        rows.value = rows.value.mapValues { (_, row) ->
+            if (row.uuid != uuid) row else change(row)?.also { n++ } ?: row
+        }
+        return n
+    }
+
+    override suspend fun markConsumed(uuid: String, generation: Long, nominalAt: Long): Int =
+        updateWhere(uuid, "markConsumed ${uuid.take(8)} $generation $nominalAt") { row ->
+            val later = row.consumedGeneration == generation && row.consumedThrough != null && row.consumedThrough!! >= nominalAt
+            if (row.generation != generation || later) null else row.copy(consumedGeneration = generation, consumedThrough = nominalAt)
+        }
+
+    override suspend fun consumeSnooze(uuid: String, generation: Long, rootAt: Long, round: Int): Int =
+        updateWhere(uuid, "consumeSnooze ${uuid.take(8)}") { row ->
+            val until = row.snoozedUntil
+            if (row.generation != generation || until == null || (row.snoozeRootAt ?: until) != rootAt || maxOf(row.snoozeRound, 1) != round) {
+                null
+            } else {
+                row.copy(snoozedUntil = null, snoozeRootAt = null, snoozeRound = 0)
+            }
+        }
+
+    override suspend fun putSnooze(uuid: String, generation: Long, rootAt: Long, round: Int, until: Long): Int =
+        updateWhere(uuid, "putSnooze ${uuid.take(8)}") { row ->
+            if (row.generation != generation) null else row.copy(snoozedUntil = until, snoozeRootAt = rootAt, snoozeRound = round)
+        }
+
+    override suspend fun clearSnooze(uuid: String) {
+        updateWhere(uuid, "clearSnooze ${uuid.take(8)}") { it.copy(snoozedUntil = null, snoozeRootAt = null, snoozeRound = 0) }
+    }
+
+    override suspend fun getAttempts(): List<RingAttemptEntity> = attemptRows
+
+    override suspend fun putAttempt(attempt: RingAttemptEntity) {
+        record("putAttempt")
+        attempts.value = attempts.value + (attempt.id() to attempt)
+    }
+
+    override suspend fun removeAttempt(uuid: String, generation: Long, nominalAt: Long, round: Int) {
+        record("removeAttempt")
+        val id = listOf<Any>(uuid, generation, nominalAt, round)
+        attempts.value = attempts.value.filterKeys { it != id }
+    }
+
+    override suspend fun getRegistrations(): List<RingRegistrationEntity> = registrationRows.value.values.sortedBy { it.alarmUuid }
+
+    override suspend fun putRegistration(registration: RingRegistrationEntity) {
+        registrationRows.value = registrationRows.value + (registration.alarmUuid to registration)
+    }
+
+    override suspend fun removeRegistration(uuid: String) {
+        registrationRows.value = registrationRows.value - uuid
+    }
+
+    /** When set, the next [applyRing] throws this after its writes (a failure injected by a test). */
+    var failNextApplyRing: Exception? = null
+
+    override suspend fun applyRing(effects: List<com.akvalentine.bigalarm.core.RingEffect>) {
+        transaction {
+            super.applyRing(effects)
+            failNextApplyRing?.let {
+                failNextApplyRing = null
+                throw it
+            }
+        }
     }
 
     override fun observeNames(): Flow<List<String>> =
@@ -142,6 +232,7 @@ class FakeAlarmDao : AlarmDao {
         check(openTransaction == null) { "transactions do not nest here" }
         val rowsBefore = rows.value
         val deletedBefore = deleted.value
+        val attemptsBefore = attempts.value
         val log = mutableListOf<String>()
         openTransaction = log
         try {
@@ -151,6 +242,7 @@ class FakeAlarmDao : AlarmDao {
         } catch (e: Throwable) {
             rows.value = rowsBefore
             deleted.value = deletedBefore
+            attempts.value = attemptsBefore
             throw e
         } finally {
             openTransaction = null
@@ -168,7 +260,7 @@ class RecordingSystemAlarms : SystemAlarms {
         reschedules++
     }
 
-    override fun cancel(alarmId: Long) {
+    override suspend fun cancel(alarmId: Long) {
         cancels += alarmId
     }
 }

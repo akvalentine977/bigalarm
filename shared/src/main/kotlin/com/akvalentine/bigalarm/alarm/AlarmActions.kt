@@ -3,6 +3,7 @@ package com.akvalentine.bigalarm.alarm
 import com.akvalentine.bigalarm.core.Alarm
 import com.akvalentine.bigalarm.core.AlarmIdentity
 import com.akvalentine.bigalarm.core.ImportRule
+import com.akvalentine.bigalarm.core.RingEvent
 import com.akvalentine.bigalarm.core.SaveValidation
 import com.akvalentine.bigalarm.core.Schedule
 import com.akvalentine.bigalarm.data.AlarmRepository
@@ -41,12 +42,17 @@ data class ImportResult(val added: Int, val alreadyPresent: Int)
  * records [origin] (this install) and pins an undated one-off that is on to its day; a [save] that
  * changes nothing writes nothing. A [delete] leaves a tombstone. [snooze] and the bookkeeping writes
  * elsewhere (the scheduler, the ringing service) leave the identity as it is.
+ *
+ * After each user change is written, the ringing decisions are told ([rings]): a change or a
+ * switch-on supersedes every attempt of the alarm's older generations, a switch-off or a delete
+ * ends every attempt of it and cancels its pending snooze, so nothing obsolete keeps ringing.
  */
 class AlarmActions(
     private val repository: AlarmRepository,
     private val scheduler: SystemAlarms,
     private val origin: () -> String,
     private val newUuid: () -> String = { UUID.randomUUID().toString() },
+    private val rings: RingEvents = RingEvents.None,
     private val clock: () -> ZonedDateTime = ZonedDateTime::now,
 ) {
 
@@ -76,13 +82,19 @@ class AlarmActions(
             ?: AlarmIdentity.first(newUuid(), origin(), pin)
         val id = repository.store(alarm, identity)
         scheduler.rescheduleAll()
+        if (current != null) rings.notify { RingEvent.Edited(identity.uuid, identity.generation, it) }
         return WriteResult.Saved(id)
     }
 
-    /** Deletes alarm [id] and, in the same transaction, records its uuid as deleted. */
+    /**
+     * Deletes alarm [id] and, in the same transaction, records its uuid as deleted. Its
+     * registration is cancelled first, and any ring of it stops.
+     */
     suspend fun delete(id: Long) {
+        val uuid = repository.getStored(id)?.identity?.uuid
         scheduler.cancel(id)
         repository.delete(id, deletedAt = clock().toInstant().toEpochMilli(), origin = origin())
+        if (!uuid.isNullOrEmpty()) rings.notify { RingEvent.Deleted(uuid, it) }
         scheduler.rescheduleAll()
     }
 
@@ -102,6 +114,11 @@ class AlarmActions(
         val pin = if (now != null && switched != null) Schedule.pinnedDay(switched, now) else null
         repository.setEnabledByUser(id, enabled, origin(), pin)
         scheduler.rescheduleAll()
+        repository.getStored(id)?.identity?.takeIf { it.uuid.isNotEmpty() }?.let { identity ->
+            rings.notify { now ->
+                if (enabled) RingEvent.Edited(identity.uuid, identity.generation, now) else RingEvent.Disabled(identity.uuid, now)
+            }
+        }
         return WriteResult.Saved(id)
     }
 
@@ -139,9 +156,14 @@ class AlarmActions(
         return ImportResult(added = plan.toAdd.size, alreadyPresent = plan.alreadyPresent)
     }
 
-    /** Snoozes a ringing alarm. Bookkeeping, not a user store, so it is never refused. */
+    /**
+     * Snoozes alarm [id] for [minutes] from [clock]'s now, as an occurrence of its own. Bookkeeping,
+     * not a user store, so it is never refused, and the user's switch is left as it is. The ringing
+     * service does not use this: a snooze of a ring is decided by [RingCoordinator], which keeps
+     * the ring's own occurrence.
+     */
     suspend fun snooze(id: Long, minutes: Int) {
-        repository.setSnoozed(id, System.currentTimeMillis() + minutes * 60_000L)
+        repository.setSnoozed(id, clock().toInstant().toEpochMilli() + minutes * 60_000L)
         scheduler.rescheduleAll()
     }
 }

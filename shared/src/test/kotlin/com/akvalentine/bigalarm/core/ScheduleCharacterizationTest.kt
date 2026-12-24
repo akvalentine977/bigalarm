@@ -11,9 +11,10 @@ import java.time.ZonedDateTime
 
 /**
  * Snooze precedence and the state after firing, as [Schedule] decides them today, recorded before
- * the code is split into modules (plan milestone 2). The ring service's `markFired` stores
- * [Schedule.afterFiring] and reschedules, so the sequences below are what the scheduler registers
- * after a ring. [ScheduleTest] covers the basic rules; this class pins the cases between them.
+ * the code is split into modules (plan milestone 2). Until part B of milestone 3 the ring service's
+ * `markFired` stored [Schedule.afterFiring] and rescheduled; since then a ring is recorded as
+ * consumed instead (see `RingPlanTest`), with the same outcome for what rings next.
+ * [ScheduleTest] covers the basic rules; this class pins the cases between them.
  */
 class ScheduleCharacterizationTest {
 

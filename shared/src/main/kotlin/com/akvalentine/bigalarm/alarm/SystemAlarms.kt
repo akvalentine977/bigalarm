@@ -9,5 +9,5 @@ interface SystemAlarms {
     suspend fun rescheduleAll()
 
     /** Removes the system alarm registered for [alarmId], if any. */
-    fun cancel(alarmId: Long)
+    suspend fun cancel(alarmId: Long)
 }

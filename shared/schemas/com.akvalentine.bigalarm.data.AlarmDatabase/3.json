@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "182ac9e758df23be30a1e3bc9b122bea",
+    "identityHash": "0e21f7b9f0b576edd9e90081a1600138",
     "entities": [
       {
         "tableName": "alarms",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `hour` INTEGER NOT NULL, `minute` INTEGER NOT NULL, `enabled` INTEGER NOT NULL, `repeatType` INTEGER NOT NULL, `daysMask` INTEGER NOT NULL, `intervalDays` INTEGER NOT NULL, `anchorEpochDay` INTEGER, `vibrate` INTEGER NOT NULL, `sound` INTEGER NOT NULL, `snoozedUntil` INTEGER, `createdAt` INTEGER NOT NULL, `snoozeMinutes` INTEGER, `ringUntilDismissed` INTEGER NOT NULL DEFAULT 0, `uuid` TEXT NOT NULL DEFAULT '', `revision` INTEGER NOT NULL DEFAULT 0, `generation` INTEGER NOT NULL DEFAULT 0, `origin` TEXT NOT NULL DEFAULT '', `pinnedEpochDay` INTEGER)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `hour` INTEGER NOT NULL, `minute` INTEGER NOT NULL, `enabled` INTEGER NOT NULL, `repeatType` INTEGER NOT NULL, `daysMask` INTEGER NOT NULL, `intervalDays` INTEGER NOT NULL, `anchorEpochDay` INTEGER, `vibrate` INTEGER NOT NULL, `sound` INTEGER NOT NULL, `snoozedUntil` INTEGER, `createdAt` INTEGER NOT NULL, `snoozeMinutes` INTEGER, `ringUntilDismissed` INTEGER NOT NULL DEFAULT 0, `uuid` TEXT NOT NULL DEFAULT '', `revision` INTEGER NOT NULL DEFAULT 0, `generation` INTEGER NOT NULL DEFAULT 0, `origin` TEXT NOT NULL DEFAULT '', `pinnedEpochDay` INTEGER, `consumedGeneration` INTEGER, `consumedThrough` INTEGER, `snoozeRootAt` INTEGER, `snoozeRound` INTEGER NOT NULL DEFAULT 0)",
         "fields": [
           {
             "fieldPath": "id",
@@ -128,6 +128,28 @@
             "fieldPath": "pinnedEpochDay",
             "columnName": "pinnedEpochDay",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "consumedGeneration",
+            "columnName": "consumedGeneration",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "consumedThrough",
+            "columnName": "consumedThrough",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "snoozeRootAt",
+            "columnName": "snoozeRootAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "snoozeRound",
+            "columnName": "snoozeRound",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -183,11 +205,115 @@
             "uuid"
           ]
         }
+      },
+      {
+        "tableName": "ring_attempts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`alarmUuid` TEXT NOT NULL, `generation` INTEGER NOT NULL, `nominalAt` INTEGER NOT NULL, `round` INTEGER NOT NULL, `dueAt` INTEGER NOT NULL, `active` INTEGER NOT NULL, `startedAt` INTEGER, `seq` INTEGER NOT NULL, PRIMARY KEY(`alarmUuid`, `generation`, `nominalAt`, `round`))",
+        "fields": [
+          {
+            "fieldPath": "alarmUuid",
+            "columnName": "alarmUuid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generation",
+            "columnName": "generation",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nominalAt",
+            "columnName": "nominalAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "round",
+            "columnName": "round",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dueAt",
+            "columnName": "dueAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "active",
+            "columnName": "active",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startedAt",
+            "columnName": "startedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "seq",
+            "columnName": "seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "alarmUuid",
+            "generation",
+            "nominalAt",
+            "round"
+          ]
+        }
+      },
+      {
+        "tableName": "ring_registrations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`alarmUuid` TEXT NOT NULL, `generation` INTEGER NOT NULL, `nominalAt` INTEGER NOT NULL, `round` INTEGER NOT NULL, `dueAt` INTEGER NOT NULL, PRIMARY KEY(`alarmUuid`))",
+        "fields": [
+          {
+            "fieldPath": "alarmUuid",
+            "columnName": "alarmUuid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generation",
+            "columnName": "generation",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nominalAt",
+            "columnName": "nominalAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "round",
+            "columnName": "round",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dueAt",
+            "columnName": "dueAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "alarmUuid"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '182ac9e758df23be30a1e3bc9b122bea')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0e21f7b9f0b576edd9e90081a1600138')"
     ]
   }
 }

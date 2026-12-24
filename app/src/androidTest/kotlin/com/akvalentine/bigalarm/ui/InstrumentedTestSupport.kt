@@ -54,7 +54,7 @@ class RecordingSystemAlarms(private val gate: CompletableDeferred<Unit>? = null)
         reschedules++
     }
 
-    override fun cancel(alarmId: Long) {
+    override suspend fun cancel(alarmId: Long) {
         cancels += alarmId
     }
 }

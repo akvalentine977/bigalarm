@@ -74,13 +74,19 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
   out yellowish but its Dismiss and Snooze buttons stay gray. The owner has said to leave both.
 - **Not on the watch: the split into three modules** (plan milestone 2). No build of it has been
   on the watch.
-- **Not on the watch, and not to be installed: database version 3** (plan milestone 3, first
-  part: every alarm gets a uuid, revision, generation and origin, deletions are recorded). It is
-  tested on a Wear OS 6 emulator only, including an in-place update of the release build of
-  `96c21f0`. Version 3 is not final until the second part of milestone 3 (occurrences and
-  ringing) has landed, and must not reach a real device before then: the migration runs once on
-  the owner's alarms and a downgrade does not undo it. The owner's version-1 export is the way
-  back if it ever misbehaves there. The schemas of versions 1 to 3 are in `shared/schemas/`.
+- **Not on the watch, and not installed yet: database version 3** (plan milestone 3, both
+  parts). Part A gives every alarm a uuid, revision, generation and origin and records deletions;
+  part B makes every ring addressable (an occurrence key carried in the data URI of every intent of
+  a ring), replaces the ringing service's queue of row ids with keyed attempts decided by one pure
+  reducer whose state is in the database, and keeps what has rung apart from the user's switch.
+  Version 3 is complete with part B and is meant to go on the watch as one update, after the
+  owner's say-so and a fresh export. Tested on a Wear OS 6 emulator only: the migration from
+  versions 1 and 2, an in-place update of the release build of `96c21f0`, and real rings of the
+  release build driven from adb. Not verified anywhere: sound, vibration, the physical buttons,
+  waking the screen, One UI Watch's handling of all of these, doze on the watch, a second alarm
+  while the first rings on a sleeping watch. The migration runs once on the owner's alarms and a
+  downgrade does not undo it; the owner's version-1 export is the way back. The schemas of versions
+  1 to 3 are in `shared/schemas/`.
 - **Not on the watch: export and import.** Settings can export every alarm to a JSON file and
   import it back, adding only missing alarms after an on-screen confirmation; the file can be
   read with `adb shell cat` and handed back through an extra of the launcher activity. Tested on a
@@ -99,7 +105,8 @@ in a few words. That has consequences you can now undo.
   problems nobody has reported, such as clipping at the largest text size or at the edges of the
   round screen.
 - **You can read the logs.** The app logs under the tags `AlarmScheduler`, `AlarmReceiver`,
-  `AlarmRingService`, `Ringer`, `AlarmRingActivity` and `VoiceCommandListener`.
+  `AlarmRingService`, `RingCoordinator` (every ringing decision, with the ring's key, never a
+  name), `Ringer`, `AlarmRingActivity` and `VoiceCommandListener`.
 - **You can sign, install and tag.** The cloud session could push branches but not tags, and had no
   access to the owner's key.
 
@@ -200,7 +207,9 @@ None of these has been reported on. Treat them as unverified, not as broken.
 
 - Alarm sound, including the fallback tones for a watch with no alarm ringtone.
 - The every-N-days rule and one-off alarms on a chosen date.
-- Two alarms in the same minute, which should queue.
+- Two alarms in the same minute, which should queue (shown on an emulator only).
+- A ring resumed after the app's process died mid-ring (shown on an emulator only, with
+  `am crash`), and the late ring of an alarm the watch was off for, within its auto-silence time.
 - The auto-silence timeout and its "Missed" notification, and ring-until-dismissed.
 - Re-registering alarms after a reboot or a time zone change.
 - Behaviour under Do Not Disturb, bedtime mode and power saving.

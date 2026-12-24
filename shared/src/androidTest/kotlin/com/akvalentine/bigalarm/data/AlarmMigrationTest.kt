@@ -7,7 +7,11 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.akvalentine.bigalarm.alarm.AlarmScheduler
+import com.akvalentine.bigalarm.alarm.ExactAlarms
 import com.akvalentine.bigalarm.core.AlarmIdentity
+import com.akvalentine.bigalarm.core.AttemptKey
+import com.akvalentine.bigalarm.core.OccurrenceKey
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,7 +37,10 @@ import java.time.ZonedDateTime
  * empty; the uuid is unique; the result is the same schema a new install gets; it opens through the
  * app's own [AlarmDatabase.build] and keeps its uuids from one opening to the next; a migration that
  * fails part-way leaves version 2 as it was; and a database this code cannot migrate is refused,
- * never emptied.
+ * never emptied. Since part B of milestone 3 version 3 also holds the bookkeeping of rings: nothing
+ * is consumed after the migration, every pending snooze (also that of a switched-off one-off) is
+ * the first snooze of an occurrence at its own instant and is registered there under its own key,
+ * and the tables of due attempts and registrations are there and empty.
  *
  * Runs in this module's own test app, so its databases are not the watch app's.
  */
@@ -210,6 +217,16 @@ class AlarmMigrationTest {
         }
         assertEquals("pairwise distinct uuids", uuids.size, uuids.toSet().size)
         assertEquals("deleted_alarms exists and is empty", 0L, count(db, "deleted_alarms"))
+        // Part B: the bookkeeping of rings.
+        val rings = snapshot(db, listOf("id", "snoozedUntil", "consumedGeneration", "consumedThrough", "snoozeRootAt", "snoozeRound"))
+        for (row in rings) {
+            assertNull("row ${row["id"]}: nothing consumed", row["consumedGeneration"])
+            assertNull("row ${row["id"]}: nothing consumed", row["consumedThrough"])
+            assertEquals("row ${row["id"]}: a snooze is its own occurrence", row["snoozedUntil"], row["snoozeRootAt"])
+            assertEquals("row ${row["id"]}: the first snooze of it", if (row["snoozedUntil"] != null) 1L else 0L, row["snoozeRound"])
+        }
+        assertEquals("ring_attempts exists and is empty", 0L, count(db, "ring_attempts"))
+        assertEquals("ring_registrations exists and is empty", 0L, count(db, "ring_registrations"))
         if (uuids.size >= 2) {
             try {
                 db.execSQL("UPDATE alarms SET uuid = ? WHERE id = ?", arrayOf(uuids[0], identities[1]["id"]))
@@ -351,7 +368,7 @@ class AlarmMigrationTest {
                 while (c.moveToNext()) columns += c.getString(c.getColumnIndexOrThrow("name"))
                 assertEquals("version 2's columns only: the ALTERs were rolled back", v2Columns, columns)
             }
-            raw.rawQuery("SELECT name FROM sqlite_master WHERE name IN ('deleted_alarms', 'index_alarms_uuid')", null).use { c ->
+            raw.rawQuery("SELECT name FROM sqlite_master WHERE name IN ('deleted_alarms', 'index_alarms_uuid', 'ring_attempts', 'ring_registrations')", null).use { c ->
                 assertFalse("no new table or index", c.moveToFirst())
             }
         }
@@ -403,6 +420,44 @@ class AlarmMigrationTest {
                 assertTrue("the row is still there", c.moveToFirst())
                 assertEquals("Keep me", c.getString(0))
             }
+        }
+    }
+
+    /**
+     * Plan item 2, "Migrate valid pending snoozes explicitly, including disabled one-offs with
+     * future snoozes": after the migration each pending snooze is registered at its own instant
+     * under a key of its own, the switched-off one-off's too; a stale one is not, and a one-off that
+     * version 2 switched off after it rang stays off and registers nothing.
+     */
+    @Test
+    fun pendingSnoozesAreRegisteredAtTheirInstantAfterTheMigration() {
+        seed(test, 2)
+        helper.runMigrationsAndValidate(test, 3, true, migration()).close()
+        val db = Room.databaseBuilder(context, AlarmDatabase::class.java, test).build()
+        try {
+            val repository = AlarmRepository(db.alarmDao())
+            val registered = mutableMapOf<Long, Pair<AttemptKey, Long>>()
+            val exact = object : ExactAlarms {
+                override fun set(alarmId: Long, key: AttemptKey, at: ZonedDateTime) {
+                    registered[alarmId] = key to at.toInstant().toEpochMilli()
+                }
+                override fun cancel(key: AttemptKey) {
+                    registered.values.removeAll { it.first == key }
+                }
+                override fun retireLegacy(alarmIds: Collection<Long>): Int = 0
+            }
+            runBlocking { AlarmScheduler(repository, exact) { now }.rescheduleAll() }
+            val uuids = runBlocking { db.alarmDao().getAll() }.associate { it.id to it.uuid }
+            for (id in listOf(10L, 11L, 20L)) {
+                val until = rows.single { it.id == id }.snoozedUntil!!
+                assertEquals("row $id", AttemptKey(OccurrenceKey(uuids.getValue(id), 1, until), 1) to until, registered[id])
+            }
+            assertEquals("the stale snooze's alarm rings at its time tomorrow", millis(now.withHour(7).withMinute(0).plusDays(1)), registered[12L]!!.second)
+            assertNull("an off one-off without a snooze registers nothing", registered[19L])
+            assertNull("nor the cancelled past one", registered[15L])
+            assertEquals("and the registrations are recorded", registered.size, runBlocking { db.alarmDao().getRegistrations() }.size)
+        } finally {
+            db.close()
         }
     }
 

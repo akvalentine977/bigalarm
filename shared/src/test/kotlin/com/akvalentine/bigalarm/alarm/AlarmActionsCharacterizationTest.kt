@@ -8,6 +8,7 @@ import com.akvalentine.bigalarm.data.AlarmEntity
 import com.akvalentine.bigalarm.data.AlarmRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -108,21 +109,18 @@ class AlarmActionsCharacterizationTest {
 
     @Test
     fun snoozeStoresNowPlusTheGivenMinutesSwitchesOnAndReschedules() = runTest {
-        // A one-off that has just fired is switched off; a snooze of it must still ring.
+        // A one-off that has just fired shows as off; a snooze of it must still ring.
         val fired = stored(
             Alarm(name = "Pills", hour = 10, minute = 15, enabled = false, repeat = Repeat(RepeatType.ONCE)),
         )
-        val before = System.currentTimeMillis()
         actions.snooze(fired.id, 7)
-        val after = System.currentTimeMillis()
         assertEquals("sequence", listOf("setSnoozed ${fired.id}", "rescheduleAll"), events)
         val row = dao.row(fired.id)!!
-        assertTrue("snooze switches the alarm on", row.enabled)
-        val until = row.snoozedUntil!!
-        assertTrue(
-            "snoozed until now + 7 min (was ${until - before} ms after the call began)",
-            until in (before + 7 * 60_000L)..(after + 7 * 60_000L),
-        )
+        // Plan milestone 3, item 5: "A one-off can appear off but still have a pending snooze", and
+        // a snooze is bookkeeping, so the user's switch is left as it was (before, it was switched on).
+        assertFalse("the switch is left as it was", row.enabled)
+        // The injected clock, no longer the system's.
+        assertEquals("snoozed until now + 7 min", now.plusMinutes(7).toInstant().toEpochMilli(), row.snoozedUntil)
     }
 
     @Test
@@ -156,7 +154,7 @@ class SequencedSystemAlarms(private val log: MutableList<String>) : SystemAlarms
         log += "rescheduleAll"
     }
 
-    override fun cancel(alarmId: Long) {
+    override suspend fun cancel(alarmId: Long) {
         cancelled += alarmId
         log += "cancel $alarmId"
     }
