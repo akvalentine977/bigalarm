@@ -92,6 +92,12 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
   read with `adb shell cat` and handed back through an extra of the launcher activity. Tested on a
   Wear OS 6 emulator only, with a debug build; whether One UI 8 Watch lets `adb shell` read the
   app's files folder the same way is not known until it is tried there.
+- **Not on any phone: the phone app's first half** (plan milestone 4, part A, branch
+  `m4-phone-ui`). The phone app lists, adds, edits, duplicates and deletes alarms in its own
+  database through the shared write path, and does not ring: it registers nothing with the system
+  and declares no permissions, and its list says so. Tested on an Android 17 phone emulator only.
+  Part B (ringing on the phone) and sync are not started. The README's "The phone app" says what
+  it does and does not do.
 - **Open items.** None.
 - **Leftover.** The branch `claude/busy-clarke-x81amk` is unused. Deleting it is the owner's call.
 
@@ -120,8 +126,10 @@ in a few words. That has consequences you can now undo.
   unit tests in `shared` and 12 in `app` (`./gradlew :app:testDebugUnitTest`), and, on an
   emulator only, 14 instrumented tests in `shared` (`./gradlew :shared:connectedDebugAndroidTest`:
   the database migrations) and 28 in `app`. Lint reports no errors. The warnings of `app` are all
-  about newer versions being available, which is expected, see below; `phone` adds two more: its
-  target SDK is not the newest, and one library's own lint checks are skipped.
+  about newer versions being available, which is expected, see below; `phone` adds one more: its
+  target SDK is not the newest. The phone app has 54 JVM tests (`./gradlew :phone:testDebugUnitTest`)
+  and 34 instrumented ones (`./gradlew :phone:connectedDebugAndroidTest`, Android 17 phone emulator
+  only).
 - Keep the README's Status section truthful. It separates what has been confirmed on the watch from
   what has merely been built, and it is updated whenever the owner reports a result.
 - Do what was asked and stop there. Features are added when the owner asks for them.
@@ -186,6 +194,12 @@ Connecting to the watch has its own quirks:
   is, or keep a class of the same name there.
 - A public property of a class in another module cannot be smart-cast; copy it into a local
   `val` first.
+- Compose UI tests on Android 17 (API 37) need `espresso-core` 3.7.0 or later: the 3.5.0 that
+  Compose's test library pulls in, and 3.6.1, call `InputManager.getInstance()`, which API 37
+  removed, and every test fails before it starts. The phone module declares 3.7.0 for its tests.
+- In a Compose test, `Espresso.closeSoftKeyboard()` hung a phone emulator run (in the rotation
+  test, so after an orientation change); the phone editor's name field has a Done action that
+  clears focus, and tests use that instead.
 
 **This watch**
 
@@ -225,4 +239,5 @@ These were noted along the way. None has been requested, so raise them rather th
 - A build in CI, so that an APK can be produced without running Gradle on this machine.
 - A tile or watch-face complication showing the next alarm.
 - An ongoing-activity indicator on the watch face that leads back to the ringing screen.
-- A phone companion for editing alarms with a real keyboard.
+- A phone companion for editing alarms with a real keyboard. (Begun as plan milestone 4: the
+  phone app edits its own alarms; it does not ring or sync yet.)

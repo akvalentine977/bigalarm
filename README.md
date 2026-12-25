@@ -63,7 +63,12 @@ Verified so far:
   in-memory stand-ins for the database and for AlarmManager; and each alarm's identity through
   every write (see "Alarm identity" below). 12 more pass via
   `./gradlew :app:testDebugUnitTest`: the export file on disk and what an import is offered from
-  the file or from an intent's extras. The phone module has no JVM tests.
+  the file or from an intent's extras. 54 pass via `./gradlew :phone:testDebugUnitTest`: the phone
+  app's own rules (its draft and its saved form, the stale-draft check, calendar dates from the
+  date picker west and east of UTC, the next-ring text of every repeat mode, the list's rows, its
+  settings, and its writes through the shared `AlarmActions` against an in-memory database).
+- 34 instrumented tests in `phone` pass via `./gradlew :phone:connectedDebugAndroidTest` on an
+  Android 17 (API 37) phone **emulator only**; see "The phone app".
 - 14 instrumented tests in `shared` pass via `./gradlew :shared:connectedDebugAndroidTest` on a
   Wear OS 6 (API 36) **emulator only**: the database migrations from versions 1 and 2 to version
   3, built from the schemas in `shared/schemas/`, and the identity writes on real SQLite.
@@ -194,9 +199,11 @@ The repository has three modules:
 - `app` is the watch app, the one that goes on the watch.
 - `shared` is an Android library both apps use: the `core` model and rules, the Room database and
   scheduling. It has no manifest entries and no permissions of its own.
-- `phone` is the phone app. For now it is only a screen saying it is not built yet; it stores,
-  schedules and rings nothing and declares no permissions. Build it with
-  `./gradlew :phone:assembleDebug`; the APK ends up at `phone/build/outputs/apk/debug/phone-debug.apk`.
+- `phone` is the phone app. It lists, adds, edits, duplicates and deletes alarms in its own
+  database on the phone, through the same write path as the watch, but it **does not ring**: it
+  registers nothing with the system and declares no permissions (see "The phone app" below).
+  Build it with `./gradlew :phone:assembleDebug`; the APK ends up at
+  `phone/build/outputs/apk/debug/phone-debug.apk`.
 
 Both apps have the application id `com.akvalentine.bigalarm` and are signed the same way (below).
 
@@ -315,6 +322,53 @@ last on its line. The format is still version 1: a file without uuids (such as o
 build on the watch) is read as before, and the builds before version 3 ignore the key, so they can
 read a new file too. `core/AlarmBackup.kt` (in `shared`) reads and writes it, and
 `core/ImportRule.kt` decides what an import adds.
+
+## The phone app
+
+**Plan milestone 4, part A. Tried on an Android 17 phone emulator only, not on any phone. It does
+not ring.**
+
+What it does now:
+
+- **The alarm list**: each alarm's name large and yellow on black (the same abbreviations and
+  capitals as the watch, and the same text-size multiplier on top of the system font size), its
+  time in the phone's 12- or 24-hour format, its repeat, an on/off switch and its next ring as a
+  date and time. In the watch's order (time, then name). An empty list says so.
+- **Add and edit**: name (with one-tap reuse of names already used), time, every repeat mode the
+  watch has (once, once on a date, every day, chosen days of the week, every N days from a start
+  date), the alarm's own snooze length or the app default, ring until dismissed, vibrate and
+  sound. Duplicate, and Delete after a confirmation. Changing anything about an alarm that is off
+  turns it on when saved, as on the watch.
+- **The watch's rules, not copies of them**: every write goes through the shared `AlarmActions`
+  (and so `SaveValidation`, the identity bookkeeping and "a save that changes nothing writes
+  nothing"); the next ring is `Schedule.nextTrigger`; names are `NameFormat`. A one-off whose date
+  and time have passed cannot be saved, duplicated or switched on, and the screen says why.
+- **Dates are calendar dates.** The Material date picker hands back midnight UTC of the chosen day;
+  the app reads it as that day in UTC, never through the phone's zone, so the day tapped is the day
+  stored west and east of UTC.
+- **A draft is not lost**: it survives a rotation and the system recreating the app. Saving a draft
+  of an alarm that was changed since it was opened (its revision moved on) is refused with a
+  choice: reload, or keep the changes and save them over it. A draft of an alarm that was deleted
+  meanwhile can be saved as a new alarm or discarded. Nothing is written until the user chooses.
+- **Settings, kept on the phone only**: the text size of names, capital letters, the app-wide
+  snooze length and what a new alarm starts with (vibrate, sound, ring until dismissed). Times
+  follow the phone's own 12/24-hour setting.
+- Its database is its own `alarms.db` on the phone, opened through the shared
+  `AlarmDatabase.build`, so it has the watch's schema (version 3).
+
+What it does not do (the list screen says so in a yellow banner):
+
+- **It does not ring.** It registers nothing with the system: the shared write path is given a
+  registry that does nothing (`phone/.../logic/NotScheduling.kt`, set in `PhoneGraph` in
+  `PhoneApp.kt`). Its manifest declares no permission, receiver or service; a test fails if one
+  appears. The next-ring text is worked out from the clock, not read from the system.
+- No notifications, no lock-screen ringing screen, no Dismiss or Snooze, nothing after a reboot.
+- No sync: the phone's alarms and the watch's are separate lists on separate devices.
+- No export or import, no voice control.
+
+Planned, not built: part B of milestone 4 makes the phone ring (exact alarms, the ringing
+service, notifications and their permissions, the lock-screen ringing screen, re-registration
+after a reboot) and removes the banner; milestone 5 syncs phone and watch.
 
 ## Alarm identity
 
@@ -509,8 +563,8 @@ The app on the watch is unaffected; it keeps running the last installed build.
 
 - The ringing screen opens by itself through a full-screen notification request, which Google
   documents as unsupported on Wear OS. One UI 8 Watch honours it; other watches may not.
-- No phone companion yet. A phone app for editing alarms with a real keyboard would use the Wear
-  Data Layer API; the standalone design leaves room for it.
+- The phone app does not ring and does not sync with the watch yet (see "The phone app"). Syncing
+  the two would use the Wear Data Layer API; the standalone design leaves room for it.
 - No tile or watch-face complication yet. A tile showing the next alarm would be a natural addition.
 - The notification text uses the system font size. Only the app's own screens get the big text.
 - The notification panel (swipe right from the watch face) is drawn by the watch, and Wear OS does

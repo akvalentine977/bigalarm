@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Big Alarm</string>
-    <string name="placeholder_title">Big Alarm for phones</string>
-    <string name="placeholder_body">The phone app is not built yet. Your alarms are set, and ring, on the watch.</string>
 </resources>

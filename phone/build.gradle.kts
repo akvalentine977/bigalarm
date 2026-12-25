@@ -1,8 +1,9 @@
 import java.util.Properties
 
-// The phone app. For now only a placeholder screen: it stores, schedules and rings nothing, and
-// declares no permissions. It shares the watch app's application id and signing, so the two can
-// later be one app on two devices.
+// The phone app. Plan milestone 4, part A: it lists, adds, edits, duplicates and deletes alarms in
+// its own copy of the shared database, through the same write path as the watch. It schedules and
+// rings nothing yet and declares no permissions, receivers or services. It shares the watch app's
+// application id and signing, so the two can later be one app on two devices.
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -67,11 +68,26 @@ dependencies {
     val composeBom = platform(libs.compose.bom)
     implementation(composeBom)
     implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
+    implementation(libs.core.ktx)
+
+    // The model and its rules, the Room database and the write path (AlarmActions), shared with
+    // the watch. Room and coroutines come with it (api dependencies).
+    implementation(project(":shared"))
+
+    testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
 
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(composeBom)
     androidTestImplementation(libs.compose.ui.test.junit4)
+    // Compose UI testing drives the screen through Espresso; only 3.7.0 and later run on Android 17
+    // (the phone emulator and the owner's phone): older ones fail before any test starts.
+    androidTestImplementation(libs.androidx.espresso.core.api37)
+    // createComposeRule() hosts the screens under test in an empty activity this declares (debug only).
+    debugImplementation(libs.compose.ui.test.manifest)
 }

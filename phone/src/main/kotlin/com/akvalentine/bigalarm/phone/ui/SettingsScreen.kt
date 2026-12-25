@@ -1,0 +1,133 @@
+package com.akvalentine.bigalarm.phone.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.akvalentine.bigalarm.core.NameFormat
+import com.akvalentine.bigalarm.phone.PhoneSettings
+import com.akvalentine.bigalarm.phone.logic.PhoneSettingsRules
+
+/**
+ * The phone's own settings (see [PhoneSettings]): the size of alarm names, capitals, the app-wide
+ * snooze length and what a new alarm starts with. The 12/24-hour display follows the phone's own
+ * setting, as the watch's follows the watch's.
+ */
+@Composable
+fun SettingsScreen(settings: PhoneSettings, onBack: () -> Unit) {
+    val scale by settings.textScale.collectAsState()
+    val uppercase by settings.uppercaseNames.collectAsState()
+    val snooze by settings.snoozeMinutes.collectAsState()
+    val vibrate by settings.defaultVibrate.collectAsState()
+    val sound by settings.defaultSound.collectAsState()
+    val ringUntilDismissed by settings.defaultRingUntilDismissed.collectAsState()
+    val locale = LocalConfiguration.current.locales[0]
+    val previewSize = NameText.listBase * scale
+
+    Scaffold(containerColor = Color.Black) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag(Tags.SETTINGS),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = MinTouch).testTag(Tags.BACK)) { Text("Back") }
+                Text(
+                    "Settings",
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = Color.White,
+                )
+            }
+            Text(
+                "These settings are kept on this phone only.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            SectionTitle("Text size of alarm names")
+            Stepper(
+                valueText = "${scale}x",
+                lessDescription = "Smaller names",
+                moreDescription = "Larger names",
+                onLess = { settings.setTextScale(PhoneSettingsRules.stepScale(scale, up = false)) },
+                onMore = { settings.setTextScale(PhoneSettingsRules.stepScale(scale, up = true)) },
+                lessTag = Tags.TEXT_SMALLER,
+                moreTag = Tags.TEXT_LARGER,
+                valueTag = Tags.TEXT_SIZE_VALUE,
+                lessEnabled = scale > PhoneSettingsRules.TEXT_SCALES.first(),
+                moreEnabled = scale < PhoneSettingsRules.TEXT_SCALES.last(),
+            )
+            Text(
+                NameFormat.display("Morning walk", uppercase, locale),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                fontSize = previewSize,
+                lineHeight = previewSize * 1.2f,
+                fontWeight = FontWeight.Bold,
+                color = Yellow,
+            )
+            Text(
+                "On top of the phone's own font size.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SwitchRow("Capital letters", uppercase, settings::setUppercaseNames, Tags.CAPITALS, "Show alarm names in capitals")
+
+            SectionTitle("Snooze")
+            Stepper(
+                valueText = "$snooze min",
+                lessDescription = "Shorter snooze",
+                moreDescription = "Longer snooze",
+                onLess = { settings.setSnoozeMinutes(snooze - 1) },
+                onMore = { settings.setSnoozeMinutes(snooze + 1) },
+                lessTag = Tags.SNOOZE_LESS,
+                moreTag = Tags.SNOOZE_MORE,
+                valueTag = Tags.SNOOZE_VALUE,
+                lessEnabled = snooze > PhoneSettingsRules.SNOOZE_RANGE.first,
+                moreEnabled = snooze < PhoneSettingsRules.SNOOZE_RANGE.last,
+            )
+            Text(
+                "For alarms without a snooze length of their own.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            SectionTitle("New alarm defaults")
+            SwitchRow("Vibrate", vibrate, settings::setDefaultVibrate, Tags.DEFAULT_VIBRATE)
+            SwitchRow("Sound", sound, settings::setDefaultSound, Tags.DEFAULT_SOUND)
+            SwitchRow("Ring until dismissed", ringUntilDismissed, settings::setDefaultRingUntilDismissed, Tags.DEFAULT_RING_UNTIL_DISMISSED)
+
+            SectionTitle("Time format")
+            Text(
+                "Times follow the phone's 12-hour or 24-hour setting.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+            )
+        }
+    }
+}

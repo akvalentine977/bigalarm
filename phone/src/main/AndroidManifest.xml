@@ -2,9 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Part A of the phone app (plan milestone 4) registers nothing with the system and declares
+         no permission, receiver or service: no alarm, notification, foreground-service, boot or
+         wake permission. Part B adds what ringing needs. ManifestTest (androidTest) fails if any
+         permission, receiver or service reaches the installed app. -->
+
     <!-- androidx.core declares this signature permission for receivers it registers as not
          exported on Android 12 and older. This app starts at Android 14 and registers no
-         receivers, so it is removed: the placeholder declares no permission it does not use. -->
+         receivers, so it is removed. -->
     <permission
         android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         tools:node="remove" />
@@ -13,6 +18,7 @@
         tools:node="remove" />
 
     <application
+        android:name=".PhoneApp"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar">
@@ -25,5 +31,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Room declares this for databases opened with multi-instance invalidation, which the
+             shared AlarmDatabase.build does not use. -->
+        <service
+            android:name="androidx.room.MultiInstanceInvalidationService"
+            tools:node="remove" />
+
+        <!-- The profile installer's receiver only answers benchmark and adb requests; the
+             profiles are still installed at start-up through androidx.startup. Lint cannot see
+             the class from here (the library comes in through Compose), hence the ignore: this
+             element only removes it. -->
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
     </application>
 </manifest>
