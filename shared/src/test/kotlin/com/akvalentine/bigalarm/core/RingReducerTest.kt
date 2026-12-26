@@ -123,6 +123,159 @@ class RingReducerTest {
         assertNull("the snooze is consumed", step.state.definitions[uuidA]!!.snooze)
     }
 
+    // ---- Due: delivered late (the owner's decision of 25 Dec 2026: later than the window is missed) ----
+
+    private val window = policy.lateWindowMillis
+
+    /** What a ring that starts sounds, shows or opens; none of it may come from a late delivery. */
+    private fun startsSomething(effects: List<RingEffect>) =
+        effects.filter { it is RingEffect.StartOutput || it is RingEffect.ShowNotification || it is RingEffect.OpenScreen || it is RingEffect.ScheduleTimeout }
+
+    @Test
+    fun theLateWindowIsTheRingLengthUnlessTheSchedulerSaysOtherwise() {
+        assertEquals(5 * minute, RingPolicy(timeoutMillis = 5 * minute).lateWindowMillis)
+        assertEquals(20 * minute, RingPolicy(timeoutMillis = 5 * minute, lateWindowMillis = 20 * minute).lateWindowMillis)
+    }
+
+    @Test
+    fun aDeliveryOnTimeOrLateWithinTheWindowRingsAsToday() {
+        for (late in listOf(0L, 1_000L, 59_000L, 2 * minute, window - 1)) {
+            val step = RingReducer.reduce(both, RingEvent.Due(a, t0 + late), policy)
+            assertEquals("$late ms late", RingOutcome.Accepted, step.outcome)
+            assertEquals("$late ms late", listOf(RingEffect.StartOutput(a), RingEffect.ShowNotification(a), RingEffect.OpenScreen(a), RingEffect.ScheduleTimeout(a, t0 + late + 5 * minute)), startsSomething(step.effects))
+            assertTrue("$late ms late: no missed", step.effects.none { it is RingEffect.PostMissed })
+        }
+    }
+
+    @Test
+    fun theBoundaryIsTheSchedulersRingsExactlyWhatItKeepsRegistered() {
+        // The scheduler keeps a due, undelivered registration exactly while RingPlan.next returns it;
+        // the reducer must ring a delivery at exactly those instants and no others.
+        val zone = java.time.ZoneOffset.UTC
+        val registered = Registration(a, t0)
+        val snoozeKey = key(uuidA, round = 1)
+        val snoozed = def(uuidA, consumed = t0 - 30 * minute, snooze = PendingSnooze(snoozeKey, t0))
+        val dailyDef = def(uuidA, consumed = t0 - 86_400_000)
+        for (now in listOf(t0, t0 + window - 2, t0 + window - 1, t0 + window, t0 + window + 1, t0 + 2 * window)) {
+            val at = java.time.Instant.ofEpochMilli(now).atZone(zone)
+            val kept = RingPlan.next(dailyDef, registered, at, window) == RingPlan.Next.Register(a, t0)
+            val rang = RingReducer.reduce(state(dailyDef), RingEvent.Due(a, now), policy).outcome == RingOutcome.Accepted
+            assertEquals("occurrence, ${now - t0} ms late: kept $kept, rang $rang", kept, rang)
+            val snoozeKept = RingPlan.next(snoozed, null, at, window) == RingPlan.Next.Register(snoozeKey, t0)
+            val snoozeRang = RingReducer.reduce(state(snoozed), RingEvent.Due(snoozeKey, now), policy).outcome == RingOutcome.Accepted
+            assertEquals("snooze, ${now - t0} ms late: kept $snoozeKept, rang $snoozeRang", snoozeKept, snoozeRang)
+        }
+        // And the boundary itself: one millisecond short of the window rings, the window itself does not.
+        assertEquals(RingOutcome.Accepted, RingReducer.reduce(both, RingEvent.Due(a, t0 + window - 1), policy).outcome)
+        assertEquals(RingOutcome.Late, RingReducer.reduce(both, RingEvent.Due(a, t0 + window), policy).outcome)
+    }
+
+    @Test
+    fun aDeliveryLaterThanTheWindowIsMissedConsumedAndStartsNothing() {
+        val step = RingReducer.reduce(both, RingEvent.Due(a, t0 + 30 * minute), policy)
+        assertEquals(RingOutcome.Late, step.outcome)
+        assertEquals(
+            "consumed, reported missed, and the service it started stops; nothing sounds, shows or opens",
+            listOf(RingEffect.PersistConsumed(a), RingEffect.PostMissed(a), RingEffect.StopService),
+            step.effects,
+        )
+        assertEquals("consumed through its own instant", t0, step.state.definitions[uuidA]!!.consumedThrough)
+        assertTrue("nothing due", step.state.attempts.isEmpty())
+        assertTrue("a daily alarm's switch stays on", step.state.definitions[uuidA]!!.enabled)
+        assertFalse("and it is not finished", step.state.definitions[uuidA]!!.finished)
+        assertFalse("not a timeout", step.outcome == RingOutcome.Expired)
+    }
+
+    @Test
+    fun aOneOffDeliveredTooLateIsFinished() {
+        val oneOff = state(def(uuidA, alarm = Alarm(repeat = Repeat(RepeatType.ONCE))))
+        val step = RingReducer.reduce(oneOff, RingEvent.Due(a, t0 + 2 * window), policy)
+        assertEquals(RingOutcome.Late, step.outcome)
+        assertTrue("finished: the list shows it off", step.state.definitions[uuidA]!!.finished)
+        assertTrue("its switch is still the user's", step.state.definitions[uuidA]!!.alarm.enabled)
+        assertEquals(listOf(RingEffect.PostMissed(a)), step.effects.filterIsInstance<RingEffect.PostMissed>())
+        assertEquals(emptyList<RingEffect>(), startsSomething(step.effects))
+    }
+
+    @Test
+    fun aSnoozeIsMeasuredFromItsOwnDueTimeAndIsMissedAndClearedPastTheWindow() {
+        // The occurrence is hours old; its snooze fell due a minute ago: it rings.
+        val snoozeKey = key(uuidA, at = t0 - 3 * 60 * minute, round = 2)
+        val hoursAgo = state(def(uuidA, consumed = t0 - 3 * 60 * minute, snooze = PendingSnooze(snoozeKey, t0)))
+        assertEquals(RingOutcome.Accepted, RingReducer.reduce(hoursAgo, RingEvent.Due(snoozeKey, t0 + minute), policy).outcome)
+        // Delivered later than the window after its own due time: missed, the snooze cleared, nothing started.
+        val step = RingReducer.reduce(hoursAgo, RingEvent.Due(snoozeKey, t0 + window), policy)
+        assertEquals(RingOutcome.Late, step.outcome)
+        assertNull("the snooze is cleared", step.state.definitions[uuidA]!!.snooze)
+        assertEquals(listOf(RingEffect.PersistConsumed(snoozeKey), RingEffect.PostMissed(snoozeKey), RingEffect.StopService), step.effects)
+        assertEquals("the occurrence's own consumption is untouched", t0 - 3 * 60 * minute, step.state.definitions[uuidA]!!.consumedThrough)
+    }
+
+    @Test
+    fun aLateDeliveryDeliveredTwiceIsReportedMissedOnce() {
+        val snoozeKey = key(uuidA, round = 1)
+        for ((start, k) in listOf(both to a, state(def(uuidA, consumed = t0 - minute, snooze = PendingSnooze(snoozeKey, t0)), def(uuidB)) to snoozeKey)) {
+            val steps = run(start, RingEvent.Due(k, t0 + 20 * minute), RingEvent.Due(k, t0 + 20 * minute + 500))
+            assertEquals("$k", RingOutcome.Late, steps[0].outcome)
+            assertEquals("$k", RingOutcome.Rejected(RejectReason.CONSUMED), steps[1].outcome)
+            assertEquals("$k: one missed", 1, count(steps.effects()) { it is RingEffect.PostMissed })
+        }
+    }
+
+    @Test
+    fun aLateDeliveryWhileAnotherRingsLeavesThatRingAlone() {
+        val ringingB = run(both, RingEvent.Due(key(uuidB, at = t0 + 20 * minute), t0 + 20 * minute)).last()
+        val step = RingReducer.reduce(ringingB, RingEvent.Due(a, t0 + 21 * minute), policy)
+        assertEquals(RingOutcome.Late, step.outcome)
+        assertEquals("only A's consumption and its missed", listOf(RingEffect.PersistConsumed(a), RingEffect.PostMissed(a)), step.effects)
+        assertEquals("B rings on", key(uuidB, at = t0 + 20 * minute), step.state.active!!.key)
+        assertTrue("nothing queued", step.state.queued.isEmpty())
+    }
+
+    @Test
+    fun aLateDeliveryKeepsEveryRejectionItGetsToday() {
+        val late = t0 + 30 * minute
+        fun outcome(s: RingState, k: AttemptKey) = RingReducer.reduce(s, RingEvent.Due(k, late), policy)
+        val ringingA = run(both, RingEvent.Due(a, t0)).last()
+        val queuedB = run(both, RingEvent.Due(a, t0), RingEvent.Due(b, t0)).last()
+        val cases = listOf(
+            Triple("already ringing", ringingA, a) to RejectReason.ALREADY_RINGING,
+            Triple("queued", queuedB, b) to RejectReason.ALREADY_RINGING,
+            Triple("consumed", state(def(uuidA, consumed = t0)), a) to RejectReason.CONSUMED,
+            Triple("finished one-off", state(def(uuidA, alarm = Alarm(repeat = Repeat(RepeatType.ONCE)), consumed = t0 - 86_400_000)), a) to RejectReason.CONSUMED,
+            Triple("superseded", state(def(uuidA, generation = 4)), a) to RejectReason.SUPERSEDED,
+            Triple("disabled", state(def(uuidA, alarm = Alarm(enabled = false, repeat = Repeat(RepeatType.DAILY)))), a) to RejectReason.DISABLED,
+            Triple("deleted", state(def(uuidB)), a) to RejectReason.DELETED,
+            Triple("a snooze no longer pending", state(def(uuidA)), key(uuidA, round = 1)) to RejectReason.CONSUMED,
+        )
+        for ((case, reason) in cases) {
+            val (name, s, k) = case
+            val step = outcome(s, k)
+            assertEquals(name, RingOutcome.Rejected(reason), step.outcome)
+            assertTrue("$name: no missed", step.effects.none { it is RingEffect.PostMissed })
+            assertEquals("$name: nothing written", emptyList<RingEffect>(), step.effects.filter { it.persistent })
+        }
+    }
+
+    @Test
+    fun aRingUntilDismissedAlarmHasTheSameWindowAndIsMissedPastIt() {
+        // The scheduler's window does not depend on the alarm, so neither does the reducer's.
+        val s = state(def(uuidA, alarm = Alarm(repeat = Repeat(RepeatType.DAILY), ringUntilDismissed = true)))
+        assertEquals(RingOutcome.Accepted, RingReducer.reduce(s, RingEvent.Due(a, t0 + window - 1), policy).outcome)
+        val step = RingReducer.reduce(s, RingEvent.Due(a, t0 + window), policy)
+        assertEquals(RingOutcome.Late, step.outcome)
+        assertEquals(emptyList<RingEffect>(), startsSomething(step.effects))
+        assertEquals(listOf(RingEffect.PostMissed(a)), step.effects.filterIsInstance<RingEffect.PostMissed>())
+    }
+
+    @Test
+    fun theWindowIsThePolicysNotTheTimeout() {
+        // The coordinator puts the scheduler's window in the policy; the reducer reads that, not the ring length.
+        val wide = RingPolicy(timeoutMillis = 5 * minute, lateWindowMillis = 20 * minute)
+        assertEquals(RingOutcome.Accepted, RingReducer.reduce(both, RingEvent.Due(a, t0 + 10 * minute), wide).outcome)
+        assertEquals(RingOutcome.Late, RingReducer.reduce(both, RingEvent.Due(a, t0 + 20 * minute), wide).outcome)
+    }
+
     // ---- Actions before the ring ----
 
     @Test

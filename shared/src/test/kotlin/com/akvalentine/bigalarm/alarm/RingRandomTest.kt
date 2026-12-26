@@ -9,12 +9,14 @@ import com.akvalentine.bigalarm.core.RingEffect
 import com.akvalentine.bigalarm.core.RingEvent
 import com.akvalentine.bigalarm.core.RingOutcome
 import com.akvalentine.bigalarm.core.RingPolicy
+import com.akvalentine.bigalarm.core.RingReducer
 import com.akvalentine.bigalarm.data.AlarmEntity
 import com.akvalentine.bigalarm.data.AlarmRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
+import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.random.Random
@@ -27,10 +29,16 @@ import kotlin.random.Random
  * the service starting again. Three alarms, two of them in the same minute, a fake AlarmManager
  * that drops a registration once it has fired, and the real scheduler, coordinator and actions.
  *
+ * Late deliveries are made on purpose too: the clock is moved to just inside, exactly at, just
+ * past or far past the late window of the next registration before it is delivered, sometimes
+ * with a reconcile in between (as a clock change triggers one).
+ *
  * After every step: at most one attempt sounds; a start only when nothing sounds and every stop
  * for the one that does, each exactly once; no occurrence is accepted twice; what is persisted is
  * what the reducer holds; every alarm has at most one registration, and only for its current
- * generation. A failure names its seed and writes it with the trace to
+ * generation; nothing ever starts (sound, notification, screen) for an attempt whose first
+ * delivery came later than the window, and no attempt is reported missed twice. After every
+ * reconcile, a registration it kept that is already due would ring if it were delivered now. A failure names its seed and writes it with the trace to
  * `build/ring-random-failures.txt`; rerun one seed with `-DringSeed=<seed>`.
  */
 class RingRandomTest {
@@ -41,12 +49,14 @@ class RingRandomTest {
         val seeds = if (fixed != null) listOf(fixed) else (1L..300L).map { it * 7919L }
         var rang = 0
         var restarts = 0
+        var late = 0
         for (seed in seeds) {
             val world = World(seed)
             try {
                 world.run(steps = 80)
                 rang += world.accepted.size
                 restarts += world.trace.count { it == "process death" }
+                late += world.tooLate.size
             } catch (e: Throwable) {
                 val report = "seed $seed\n" + world.trace.joinToString("\n") + "\n$e\n"
                 runCatching {
@@ -57,7 +67,9 @@ class RingRandomTest {
             }
         }
         // The sequences must actually ring and restart, or they prove nothing.
-        if (fixed == null && (rang < seeds.size || restarts < seeds.size / 4)) fail("too few rings ($rang) or restarts ($restarts) to mean anything")
+        if (fixed == null && (rang < seeds.size || restarts < seeds.size / 4 || late < seeds.size / 4)) {
+            fail("too few rings ($rang), restarts ($restarts) or late deliveries ($late) to mean anything")
+        }
     }
 
     private class World(seed: Long) {
@@ -78,6 +90,13 @@ class RingRandomTest {
         val timeouts = HashMap<AttemptKey, Long>()
         val accepted = HashSet<AttemptKey>()
         val delivered = mutableListOf<AttemptKey>()
+
+        /** When each delivered attempt was due (its registration's instant). */
+        val dueAt = HashMap<AttemptKey, Long>()
+
+        /** Attempts whose first delivery came later than the window: nothing of them may ever start. */
+        val tooLate = HashSet<AttemptKey>()
+        val reportedMissed = HashSet<AttemptKey>()
         var ids = mutableListOf<Long>()
         var made = 0
 
@@ -89,8 +108,12 @@ class RingRandomTest {
             when (effect) {
                 is RingEffect.StartOutput -> {
                     check(sounding == null) { "start $effect while $sounding sounds" }
+                    check(effect.key !in tooLate) { "$effect for an attempt delivered too late" }
                     sounding = effect.key
                 }
+                is RingEffect.ShowNotification -> check(effect.key !in tooLate) { "$effect for an attempt delivered too late" }
+                is RingEffect.OpenScreen -> check(effect.key !in tooLate) { "$effect for an attempt delivered too late" }
+                is RingEffect.PostMissed -> check(reportedMissed.add(effect.key)) { "${effect.key} reported missed twice" }
                 is RingEffect.StopOutput -> {
                     check(sounding == effect.key) { "stop $effect while $sounding sounds" }
                     sounding = null
@@ -110,7 +133,26 @@ class RingRandomTest {
 
         suspend fun step() {
             when (random.nextInt(100)) {
-                in 0..19 -> {
+                in 0..4 -> {
+                    // The next registration is delivered late: just inside, at, just past or far past the window.
+                    val (key, value) = exact.byKey.entries.minByOrNull { it.value.second }?.toPair() ?: return
+                    val due = ms(value.second)
+                    val by = listOf(policy.lateWindowMillis - 1, policy.lateWindowMillis, policy.lateWindowMillis + 1, random.nextLong(0, 3 * policy.lateWindowMillis))
+                        .random(random)
+                    val target = Instant.ofEpochMilli(due + by).atZone(zone)
+                    if (target.isAfter(now)) now = target
+                    trace += "clock $now (${ms(now) - due} ms after $key)"
+                    // As a clock change does: sometimes the reconcile comes first and moves on.
+                    if (random.nextBoolean()) {
+                        trace += "reschedule"
+                        scheduler.rescheduleAll()
+                        checkKeptRegistrationsRing()
+                    }
+                    exact.byKey.remove(key)
+                    dueAt[key] = due
+                    deliver(key)
+                }
+                in 5..19 -> {
                     now = now.plusSeconds(random.nextLong(0, 200))
                     trace += "clock $now"
                 }
@@ -123,8 +165,9 @@ class RingRandomTest {
                         trace += "clock to next $now"
                         return
                     }
-                    val (key, _) = due[random.nextInt(due.size)]
+                    val (key, value) = due[random.nextInt(due.size)]
                     exact.byKey.remove(key)
+                    dueAt[key] = ms(value.second)
                     deliver(key)
                     if (random.nextInt(4) == 0) deliver(key)
                 }
@@ -171,6 +214,7 @@ class RingRandomTest {
                 in 86..91 -> {
                     trace += "reschedule"
                     scheduler.rescheduleAll()
+                    checkKeptRegistrationsRing()
                 }
                 else -> {
                     // The process dies: nothing of the service survives but what is persisted.
@@ -183,11 +227,34 @@ class RingRandomTest {
         }
 
         suspend fun deliver(key: AttemptKey) {
+            val first = key !in delivered
             delivered += key
+            val due = dueAt[key]
+            // Marked before the decision, so the check in carryOut sees it.
+            val late = due != null && ms(now) - due >= policy.lateWindowMillis
+            if (first && late) tooLate += key
             val step = coordinator.dispatch { RingEvent.Due(key, it) }
             trace += "due $key at $now -> ${step.outcome}"
             if (step.outcome == RingOutcome.Accepted) {
                 check(accepted.add(key)) { "$key accepted twice" }
+                check(!late) { "$key accepted ${ms(now) - due!!} ms late" }
+            }
+            if (step.outcome == RingOutcome.Late) {
+                check(late) { "$key reported late but only ${due?.let { ms(now) - it }} ms after its time" }
+                check(step.effects.contains(RingEffect.PostMissed(key))) { "$key late but not reported missed" }
+            }
+        }
+
+        /**
+         * Right after a reconcile: every registration it kept whose time has come is one the reducer
+         * rings if delivered now, never one it reports late (the scheduler and the reducer agree).
+         */
+        suspend fun checkKeptRegistrationsRing() {
+            val state = repository.ringState()
+            for ((key, value) in exact.byKey) {
+                if (ms(value.second) > ms(now)) continue
+                val outcome = RingReducer.reduce(state, RingEvent.Due(key, ms(now)), policy).outcome
+                check(outcome != RingOutcome.Late) { "registration $key kept at $now but the reducer calls it late" }
             }
         }
 

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -15,6 +16,7 @@ import android.os.PowerManager
 import android.text.format.DateFormat
 import android.util.Log
 import com.akvalentine.bigalarm.alarm.RingOutput
+import com.akvalentine.bigalarm.alarm.RingServiceStop
 import com.akvalentine.bigalarm.core.Alarm
 import com.akvalentine.bigalarm.core.AttemptKey
 import com.akvalentine.bigalarm.core.Brand
@@ -72,7 +74,7 @@ class PhoneRingService : Service(), RingOutput {
     private val timeouts = HashMap<AttemptKey, Job>()
     private val known = HashMap<String, Alarm>()
     private var wakeLock: PowerManager.WakeLock? = null
-    private var stopping = false
+    private val stop = RingServiceStop()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,6 +87,7 @@ class PhoneRingService : Service(), RingOutput {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        stop.started(startId)
         val key = RingUri.parse(intent?.dataString)
         when (intent?.action) {
             ACTION_START -> {
@@ -105,6 +108,8 @@ class PhoneRingService : Service(), RingOutput {
             // A sticky restart after the process died: onCreate has already asked what to resume.
             else -> Unit
         }
+        // A stop refused for this command was left to it: one that hands nothing over stops here.
+        stopIfIdle()
         return START_STICKY
     }
 
@@ -126,13 +131,25 @@ class PhoneRingService : Service(), RingOutput {
         }
     }
 
-    /** Called by the coordinator while it holds its lock, on any thread: carried out in order on the main thread. */
+    /**
+     * Called by the coordinator while it holds its lock, on any thread: carried out in order on the
+     * main thread, except a "missed" report, which is posted at once.
+     */
     override fun deliver(step: RingStep, alarms: Map<String, Alarm>) {
+        // A "missed" report needs no output and no state of this service, so it is posted here, as
+        // the decision is handed over: queued behind the service's own steps it could be dropped
+        // by a service that is already stopping (seen for a late delivery, which starts nothing).
+        for (effect in step.effects) {
+            if (effect is RingEffect.PostMissed) {
+                Log.i(TAG, "Missed ${effect.key}")
+                alarms[effect.key.alarmUuid]?.let(::postMissed)
+            }
+        }
         main.post { apply(step, alarms) }
     }
 
     private fun apply(step: RingStep, alarms: Map<String, Alarm>) {
-        if (stopping) return
+        if (stop.stopping) return
         known.putAll(alarms)
         for (effect in step.effects) {
             when (effect) {
@@ -144,7 +161,7 @@ class PhoneRingService : Service(), RingOutput {
                 }
                 is RingEffect.ShowNotification -> known[effect.key.alarmUuid]?.let { alarm ->
                     shown = effect.key
-                    startForegroundSafely(buildNotification(effect.key, alarm))
+                    showRing(effect.key, alarm)
                 }
                 is RingEffect.CancelNotification -> if (shown == effect.key) shown = null
                 // The full-screen request of the notification just posted opens the screen; nothing to start here.
@@ -160,7 +177,8 @@ class PhoneRingService : Service(), RingOutput {
                     }
                 }
                 is RingEffect.CancelTimeout -> timeouts.remove(effect.key)?.cancel()
-                is RingEffect.PostMissed -> known[effect.key.alarmUuid]?.let(::postMissed)
+                // Posted on delivery (see deliver).
+                is RingEffect.PostMissed -> Unit
                 is RingEffect.Publish ->
                     PhoneRingingState.set(effect.active?.let { key -> known[key.alarmUuid]?.let { Ringing(key, it) } }, effect.queued)
                 RingEffect.StopService -> stopIfIdle()
@@ -183,20 +201,20 @@ class PhoneRingService : Service(), RingOutput {
      * from the database under the coordinator's lock, so a decision being made right now is seen.
      */
     private fun stopIfIdle() {
-        if (inFlight > 0 || stopping) return
+        if (inFlight > 0 || stop.stopping) return
         scope.launch {
             val due = try {
                 phoneGraph.coordinator.hasAttempts()
             } catch (e: Exception) {
                 true
             }
-            if (due || inFlight > 0 || stopping) return@launch
-            stopping = true
+            // A start Android has issued but this thread has not yet taken keeps the service up
+            // (RingServiceStop); nothing is released until Android has agreed to the stop.
+            if (!stop.tryStop(idle = !due && inFlight == 0, stopSelfResult = ::stopSelfResult)) return@launch
             PhoneRingingState.set(null, 0)
             ringer.stop()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
         }
     }
 
@@ -205,6 +223,29 @@ class PhoneRingService : Service(), RingOutput {
         val alarm = key?.let { known[it.alarmUuid] }
         startForegroundSafely(if (key != null && alarm != null) buildNotification(key, alarm) else placeholderNotification())
     }
+
+    /**
+     * Shows the ringing notification of [key], and posts it again while it is not what the system
+     * shows: Android drops an update of a notification that comes too fast after the app's others
+     * (it logs "Shedding events"), and the update from the placeholder is exactly that when one ring
+     * follows another, which would leave "Starting..." with no buttons and no full-screen request.
+     */
+    private fun showRing(key: AttemptKey, alarm: Alarm) {
+        startForegroundSafely(buildNotification(key, alarm))
+        scope.launch {
+            repeat(RESHOW_TRIES) {
+                delay(RESHOW_MILLIS)
+                if (stop.stopping || shown != key || showing(key)) return@launch
+                Log.w(TAG, "The ringing notification of $key was not shown; posting it again")
+                startForegroundSafely(buildNotification(key, alarm))
+            }
+        }
+    }
+
+    private fun showing(key: AttemptKey): Boolean =
+        getSystemService(NotificationManager::class.java).activeNotifications.any {
+            it.id == NOTIFICATION_ID && it.notification.extras.getString(EXTRA_ATTEMPT) == key.uri().toString()
+        }
 
     private fun startForegroundSafely(notification: Notification) {
         try {
@@ -253,6 +294,7 @@ class PhoneRingService : Service(), RingOutput {
             .setFullScreenIntent(screen, true)
             .addAction(Notification.Action.Builder(icon, "Dismiss", commandIntent(this, ACTION_DISMISS, key)).build())
             .addAction(Notification.Action.Builder(icon, "Snooze ${settings.effectiveSnoozeMinutes(alarm)} min", commandIntent(this, ACTION_SNOOZE, key)).build())
+            .addExtras(Bundle().apply { putString(EXTRA_ATTEMPT, key.uri().toString()) })
             .build()
     }
 
@@ -310,6 +352,11 @@ class PhoneRingService : Service(), RingOutput {
 
         private const val TAG = "PhoneRingService"
         private const val NOTIFICATION_ID = 1
+
+        /** The attempt a ringing notification is for, so the service can tell it is the one shown. */
+        private const val EXTRA_ATTEMPT = "com.akvalentine.bigalarm.phone.extra.ATTEMPT"
+        private const val RESHOW_TRIES = 5
+        private const val RESHOW_MILLIS = 1_000L
         private const val MISSED_NOTIFICATION_BASE = 1000
         private const val MAX_RING_MILLIS = 61 * 60_000L
 

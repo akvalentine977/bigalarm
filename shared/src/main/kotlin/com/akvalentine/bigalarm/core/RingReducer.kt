@@ -13,6 +13,10 @@ package com.akvalentine.bigalarm.core
  * - over (removed; its occurrence consumed, or its snooze pending as the next attempt).
  * After a restart of the process the state is what was persisted; [RingEvent.ServiceRestarted]
  * resumes the active attempt or expires it, and nothing else rings again.
+ *
+ * A due attempt delivered later than the scheduler's late window ([RingPolicy.lateWindowMillis],
+ * the same boundary as [RingPlan.next]) never becomes due: it goes straight to over, consumed and
+ * reported missed ([RingOutcome.Late]).
  */
 object RingReducer {
 
@@ -71,11 +75,14 @@ object RingReducer {
                 key.round > 0 && def.snooze?.key != key -> RingOutcome.Rejected(RejectReason.CONSUMED)
                 // The system delivers a registration at its time, never minutes early: a key for an
                 // occurrence still ahead is not this one's, and must not consume it.
-                (if (key.round == 0) key.root.nominalAt else def.snooze!!.dueAt) > now + EARLY_TOLERANCE_MILLIS ->
-                    RingOutcome.Rejected(RejectReason.NOT_DUE)
+                dueAt(key, def) > now + EARLY_TOLERANCE_MILLIS -> RingOutcome.Rejected(RejectReason.NOT_DUE)
+                // Later than the scheduler keeps a due registration (a clock moved forward past it, a
+                // device that was off or dozing): it is over, as if it had rung unanswered. Measured
+                // from this attempt's own time, so a snooze from its own due time, not the occurrence's.
+                !RingPlan.inLateWindow(dueAt(key, def), now, policy.lateWindowMillis) -> RingOutcome.Late
                 else -> RingOutcome.Accepted
             }
-            if (outcome != RingOutcome.Accepted) return
+            if (outcome != RingOutcome.Accepted && outcome != RingOutcome.Late) return
             def!!
             // Consumed as soon as it is due, as markFired did: the schedule moves on at once, and a
             // second delivery of the same attempt is rejected above.
@@ -85,7 +92,13 @@ object RingReducer {
                 def.copy(snooze = null)
             }
             effects += RingEffect.PersistConsumed(key)
-            val dueAt = if (key.round == 0) key.root.nominalAt else def.snooze!!.dueAt
+            if (outcome == RingOutcome.Late) {
+                // Ends as a ring nobody answered ends, with nothing of it started: no output,
+                // notification, screen or timeout, and whatever else rings or waits is left alone.
+                effects += RingEffect.PostMissed(key)
+                return
+            }
+            val dueAt = dueAt(key, def)
             if (attempts.none { it.active }) {
                 val attempt = Attempt(key, dueAt, active = true, startedAt = now, seq = nextSeq++)
                 attempts.add(0, attempt)
@@ -97,6 +110,9 @@ object RingReducer {
                 effects += RingEffect.PersistAttempt(attempt)
             }
         }
+
+        /** When the attempt [key] of [def] was due: its occurrence's instant, or its pending snooze's. */
+        private fun dueAt(key: AttemptKey, def: RingDefinition): Long = if (key.round == 0) key.root.nominalAt else def.snooze!!.dueAt
 
         /** Dismiss ends the whole occurrence [key] belongs to: its ring, wherever it is, and its pending snooze. */
         fun dismiss(key: AttemptKey) {
@@ -229,6 +245,13 @@ data class RingPolicy(
      * lives it rings until dismissed.
      */
     val untilDismissedCapMillis: Long = 12 * 60 * 60_000L,
+    /**
+     * How late a delivery may come and still ring: the scheduler's own late window (see
+     * [RingPlan.inLateWindow]), which [com.akvalentine.bigalarm.alarm.RingCoordinator] puts here
+     * from the [com.akvalentine.bigalarm.alarm.AlarmScheduler] it reconciles with, so the two never
+     * use different numbers. Both apps make it the ring length (the auto-silence time).
+     */
+    val lateWindowMillis: Long = timeoutMillis,
 )
 
 /** A ring attempt that is due: [active] (ringing) or queued behind the active one. */
@@ -321,6 +344,14 @@ sealed interface RingOutcome {
     data object Dismissed : RingOutcome
     data object Snoozed : RingOutcome
     data object Expired : RingOutcome
+
+    /**
+     * A [RingEvent.Due] delivered later than the late window ([RingPolicy.lateWindowMillis]): it
+     * ends as a ring nobody answered ends (consumed, reported missed, the schedule moves on) but
+     * nothing of it is started. Not a timeout ([Expired]): it never rang.
+     */
+    data object Late : RingOutcome
+
     data object Withdrawn : RingOutcome
     data object Restarted : RingOutcome
     data object Ignored : RingOutcome

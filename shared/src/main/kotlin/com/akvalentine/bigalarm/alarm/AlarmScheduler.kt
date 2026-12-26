@@ -25,12 +25,13 @@ import java.time.ZonedDateTime
  *
  * [lock] serialises this with every ringing decision ([RingCoordinator] holds it while it calls
  * [reconcile]); [lateWindowMillis] is how long a due attempt that has not been delivered yet is
- * kept registered (see [RingPlan]).
+ * kept registered (see [RingPlan]), and, read by [RingCoordinator] for every decision, how late a
+ * delivery may come and still ring: one number for both, so they cannot disagree.
  */
 class AlarmScheduler(
     private val repository: AlarmRepository,
     private val exact: ExactAlarms,
-    private val lateWindowMillis: () -> Long = { DEFAULT_LATE_WINDOW_MILLIS },
+    val lateWindowMillis: () -> Long = { DEFAULT_LATE_WINDOW_MILLIS },
     val lock: Mutex = Mutex(),
     private val clock: () -> ZonedDateTime = ZonedDateTime::now,
 ) : SystemAlarms {

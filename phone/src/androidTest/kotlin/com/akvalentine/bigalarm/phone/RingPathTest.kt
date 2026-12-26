@@ -228,6 +228,47 @@ class RingPathTest {
         assertEquals("phone_missed", missed.channelId)
     }
 
+    @Test
+    fun aDeliveryLaterThanTheWindowPostsALocalOnlyMissedNotificationWithTheNameAndStartsNoRing() {
+        val (id, a) = alarm("Late ring", ringUntilDismissed = false)
+        // The window is the ring length (the auto-silence setting); this one is two minutes past it.
+        val window = graph.settings.autoSilenceMinutes.value * 60_000L
+        val nominal = (System.currentTimeMillis() - window - 2 * 60_000L) / 60_000L * 60_000L
+        val key = AttemptKey(OccurrenceKey(a, 1, nominal), 0)
+        fire(key)
+        // Watched the whole time: never due, never a ring notification (the one with Dismiss and Snooze).
+        var rang = false
+        val deadline = System.currentTimeMillis() + 15_000L
+        while (System.currentTimeMillis() < deadline && notifications.activeNotifications.none { it.id == MISSED_BASE + id.toInt() }) {
+            if (active() != null || ringing()?.actions?.isNotEmpty() == true) rang = true
+            Thread.sleep(50)
+        }
+        val missed = notifications.activeNotifications.firstOrNull { it.id == MISSED_BASE + id.toInt() }?.notification
+        assertNotNull("reported missed", missed)
+        val title = missed!!.extras.getString(Notification.EXTRA_TITLE)
+        assertEquals("with the alarm's name", "Missed: ${graph.settings.displayName(runBlocking { graph.repository.get(id)!! })}", title)
+        assertTrue(title, title!!.contains("Late ring", ignoreCase = true))
+        assertTrue("local-only", missed.flags and Notification.FLAG_LOCAL_ONLY != 0)
+        assertEquals("phone_missed", missed.channelId)
+        waitFor("the service it started is gone") { ringing() == null }
+        Thread.sleep(1_000)
+        if (active() != null || ringing() != null) rang = true
+        assertTrue("it never rang", !rang)
+        val state = runBlocking { graph.repository.ringState() }
+        assertTrue("nothing due", state.attempts.isEmpty())
+        assertEquals("consumed through its own instant", nominal, state.definitions[a]!!.consumedThrough)
+        assertTrue("its switch stays on", state.definitions[a]!!.enabled)
+        val next = runBlocking { graph.repository.registrations() }[a]
+        assertNotNull("registered again", next)
+        assertTrue("for its next day", next!!.key.root.nominalAt > System.currentTimeMillis())
+        // Delivered again: nothing more.
+        notifications.cancel(MISSED_BASE + id.toInt())
+        fire(key)
+        Thread.sleep(3_000)
+        assertTrue("not reported twice", notifications.activeNotifications.none { it.id == MISSED_BASE + id.toInt() })
+        assertNull(active())
+    }
+
     private companion object {
         const val FIRE = "com.akvalentine.bigalarm.phone.action.FIRE"
         const val DISMISS = "com.akvalentine.bigalarm.phone.action.DISMISS"

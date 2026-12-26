@@ -3,6 +3,7 @@ package com.akvalentine.bigalarm.phone.logic
 import com.akvalentine.bigalarm.core.AttemptKey
 import com.akvalentine.bigalarm.core.Repeat
 import com.akvalentine.bigalarm.core.RepeatType
+import com.akvalentine.bigalarm.core.RingEffect
 import com.akvalentine.bigalarm.core.RingEvent
 import com.akvalentine.bigalarm.core.RingOutcome
 import com.akvalentine.bigalarm.data.AlarmRepository
@@ -140,11 +141,37 @@ class PhoneSchedulingTest {
     @Test
     fun aClockSetForwardPastAnAlarmIsRegisteredForItsNextDay() = runTest {
         // Only the reconcile. On the emulator AlarmManager also delivers the skipped registration at
-        // once after the jump, and the shared reducer accepts it (rings late): see the part B report.
+        // once after the jump; the shared reducer reports that missed (see the next test).
         val id = save("Check the post", 11, 0)
         now = ZonedDateTime.of(2026, 12, 22, 12, 0, 0, 0, denver) // an hour past it, beyond the window
         alarms.scheduler.rescheduleAll()
         assertEquals(listOf(at(2026, 12, 23, 11, 0)), system.of(uuid(id)).values.toList())
+    }
+
+    @Test
+    fun theSkippedDeliveryAfterAClockSetForwardIsMissedNotRung() = runTest {
+        val id = save("Check the post", 11, 0)
+        val key = keyOf(id)
+        now = ZonedDateTime.of(2026, 12, 22, 12, 0, 0, 0, denver) // an hour past it, beyond the window
+        alarms.scheduler.rescheduleAll()
+        // AlarmManager delivers the skipped registration after the jump: reported missed, never rung.
+        val step = alarms.coordinator.dispatch { RingEvent.Due(key, it) }
+        assertEquals(RingOutcome.Late, step.outcome)
+        assertEquals(listOf(RingEffect.PostMissed(key)), step.effects.filterIsInstance<RingEffect.PostMissed>())
+        assertTrue("nothing starts: ${step.effects}", step.effects.none { it is RingEffect.StartOutput || it is RingEffect.ShowNotification || it is RingEffect.OpenScreen })
+        assertEquals("tomorrow is registered", listOf(at(2026, 12, 23, 11, 0)), system.of(uuid(id)).values.toList())
+        assertTrue("its switch stays on", repository.get(id)!!.enabled)
+        assertEquals(ScheduleState.SCHEDULED, status(id).state)
+    }
+
+    @Test
+    fun aDeliveryLateWithinTheRingLengthStillRings() = runTest {
+        val id = save("Take the pills", 10, 30)
+        val key = keyOf(id)
+        now = ZonedDateTime.of(2026, 12, 22, 10, 34, 59, 0, denver) // within the five-minute window
+        assertEquals(RingOutcome.Accepted, alarms.coordinator.dispatch { RingEvent.Due(key, it) }.outcome)
+        now = ZonedDateTime.of(2026, 12, 22, 10, 35, 0, 0, denver)
+        assertEquals(RingOutcome.Dismissed, alarms.coordinator.dispatch { RingEvent.UserDismiss(key, it) }.outcome)
     }
 
     @Test

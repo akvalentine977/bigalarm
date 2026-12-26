@@ -4,6 +4,7 @@ import com.akvalentine.bigalarm.core.Alarm
 import com.akvalentine.bigalarm.core.AlarmIdentity
 import com.akvalentine.bigalarm.core.AttemptKey
 import com.akvalentine.bigalarm.core.OccurrenceKey
+import com.akvalentine.bigalarm.core.RejectReason
 import com.akvalentine.bigalarm.core.Repeat
 import com.akvalentine.bigalarm.core.RepeatType
 import com.akvalentine.bigalarm.core.RingEffect
@@ -20,6 +21,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -248,5 +250,123 @@ class RingCoordinatorTest {
         coordinator.dispatch { RingEvent.UserDismiss(key, it) }
         assertTrue("then nothing", exact.registered.isEmpty())
         assertFalse(dao.row(id)!!.enabled)
+    }
+
+    // ---- A delivery later than the late window: shown as missed, never rung (owner, 25 Dec 2026) ----
+
+    private fun startsSomething() = outputs.filter {
+        it is RingEffect.StartOutput || it is RingEffect.ShowNotification || it is RingEffect.OpenScreen || it is RingEffect.ScheduleTimeout
+    }
+
+    private fun missed(key: AttemptKey) = outputs.count { it == RingEffect.PostMissed(key) }
+
+    @Test
+    fun aLateDeliveryIsOneTransactionAndADailyAlarmMovesOnToTomorrowWithItsSwitchOn() = runTest {
+        val walk = stored(daily)
+        scheduler.rescheduleAll()
+        val key = exact.keyOf(walk)!!
+        now = at(7, 50) // twenty minutes past it; the window is five
+        val before = dao.committedTransactions.size
+        assertEquals(RingOutcome.Late, due(key).outcome)
+        assertEquals(
+            "one transaction, and only the consumption in it",
+            listOf(listOf("markConsumed ${uuid(walk).take(8)} 1 ${ms(at(7, 30))}")),
+            dao.committedTransactions.drop(before),
+        )
+        val row = dao.row(walk)!!
+        assertEquals("consumed through its instant", ms(at(7, 30)), row.consumedThrough)
+        assertTrue("the user's switch is still on", row.enabled)
+        assertTrue("and the list shows it on", row.toAlarm().enabled)
+        assertTrue("nothing due", dao.attemptRows.isEmpty())
+        assertEquals("tomorrow is registered", mapOf(walk to at(7, 30, d = 23)), exact.registered)
+        assertEquals("and recorded", keyAt(walk, at(7, 30, d = 23)), repository.registrations()[uuid(walk)]!!.key)
+        assertEquals("reported missed once", 1, missed(key))
+        assertEquals("nothing sounds, shows or opens", emptyList<RingEffect>(), startsSomething())
+        assertTrue("the service it started is stopped", outputs.contains(RingEffect.StopService))
+    }
+
+    @Test
+    fun aOneOffDeliveredTooLateIsFinishedAndRegistersNothing() = runTest {
+        val nap = stored(oneOff)
+        scheduler.rescheduleAll()
+        val key = exact.keyOf(nap)!!
+        now = at(7, 50)
+        assertEquals(RingOutcome.Late, due(key).outcome)
+        val row = dao.row(nap)!!
+        assertTrue("the user's switch is untouched", row.enabled)
+        assertFalse("but the list shows it off: it is over", row.toAlarm().enabled)
+        assertTrue("nothing registered", exact.registered.isEmpty())
+        assertNull(repository.registrations()[uuid(nap)])
+        assertEquals(1, missed(key))
+        assertEquals(emptyList<RingEffect>(), startsSomething())
+    }
+
+    @Test
+    fun aLateDeliveryDeliveredTwiceIsReportedMissedOnce() = runTest {
+        val walk = stored(daily)
+        scheduler.rescheduleAll()
+        val key = exact.keyOf(walk)!!
+        now = at(7, 50)
+        assertEquals(RingOutcome.Late, due(key).outcome)
+        now = at(7, 50, 1)
+        assertEquals(RingOutcome.Rejected(RejectReason.CONSUMED), due(key).outcome)
+        assertEquals(1, missed(key))
+        assertEquals(mapOf(walk to at(7, 30, d = 23)), exact.registered)
+    }
+
+    @Test
+    fun aLateDeliveryAfterTheReconcileMovedOnIsReportedMissedOnce() = runTest {
+        val walk = stored(daily)
+        scheduler.rescheduleAll()
+        val key = exact.keyOf(walk)!!
+        // The clock jumps past it, and the time-change reconcile runs before the system's delivery of it arrives.
+        now = at(7, 50)
+        scheduler.rescheduleAll()
+        assertEquals("the reconcile moved on to tomorrow", keyAt(walk, at(7, 30, d = 23)), exact.keyOf(walk))
+        assertNull("consuming nothing", dao.row(walk)!!.consumedThrough)
+        assertTrue("and reporting nothing", outputs.isEmpty())
+        assertEquals(RingOutcome.Late, due(key).outcome)
+        assertEquals(1, missed(key))
+        assertEquals("tomorrow stays registered", mapOf(walk to at(7, 30, d = 23)), exact.registered)
+        assertEquals(RingOutcome.Rejected(RejectReason.CONSUMED), due(key).outcome)
+        assertEquals(1, missed(key))
+    }
+
+    @Test
+    fun aDatedOneOffTheReconcileExpiredStaysConsumedAndItsLateDeliveryPostsNothing() = runTest {
+        // Kept as it was: the reconcile records a dated one-off older than the window as consumed and
+        // reports nothing, and a delivery of a consumed occurrence is rejected. Such an occurrence is
+        // never reported missed (see the README); the late rule does not change that.
+        val day = LocalDate.of(2026, 12, 22).toEpochDay()
+        val dentist = stored(oneOff.copy(repeat = Repeat(RepeatType.ONCE, anchorEpochDay = day)))
+        scheduler.rescheduleAll()
+        val key = exact.keyOf(dentist)!!
+        now = at(7, 50)
+        scheduler.rescheduleAll()
+        assertEquals("expired by the reconcile", ms(at(7, 30)), dao.row(dentist)!!.consumedThrough)
+        assertEquals(RingOutcome.Rejected(RejectReason.CONSUMED), due(key).outcome)
+        assertEquals(0, missed(key))
+    }
+
+    @Test
+    fun theReducersWindowIsTheSchedulersSoTheyNeverDisagree() = runTest {
+        for (windowMinutes in listOf(2L, 20L)) {
+            delivered.clear()
+            val scheduler = AlarmScheduler(repository, exact, lateWindowMillis = { windowMinutes * 60_000L }) { now }
+            // The ring length (5 minutes) differs from the scheduler's window on purpose.
+            val coordinator = RingCoordinator(repository, scheduler, policy = { RingPolicy(5 * 60_000L) }, clock = { now })
+            coordinator.attach { step, _ -> delivered += step }
+            now = at(7, 0)
+            val walk = stored(daily.copy(name = "window $windowMinutes"))
+            scheduler.rescheduleAll()
+            val key = exact.keyOf(walk)!!
+            now = at(7, 40) // ten minutes late
+            scheduler.rescheduleAll()
+            val kept = exact.keyOf(walk) == key
+            val outcome = coordinator.dispatch { RingEvent.Due(key, it) }.outcome
+            assertEquals("window $windowMinutes min: kept $kept, outcome $outcome", kept, outcome == RingOutcome.Accepted)
+            assertEquals("window $windowMinutes min", if (windowMinutes == 2L) RingOutcome.Late else RingOutcome.Accepted, outcome)
+            coordinator.dispatch { RingEvent.UserDismiss(key, it) }
+        }
     }
 }

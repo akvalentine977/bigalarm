@@ -203,4 +203,43 @@ class RingServiceTest {
         waitFor("stopped") { RingingState.active.value == null }
         waitFor("the service is gone") { ringingNotification() == null }
     }
+
+    @Test
+    fun aDeliveryLaterThanTheWindowPostsMissedWithTheNameAndStartsNoRing() {
+        val (id, a) = alarm("Late ring", ringUntilDismissed = false)
+        // The window is the ring length (the auto-silence setting); this one is two minutes past it.
+        val window = graph.settings.autoSilenceMinutes.value.coerceIn(1, 60) * 60_000L
+        val nominal = (System.currentTimeMillis() - window - 2 * 60_000L) / 60_000L * 60_000L
+        val key = AttemptKey(OccurrenceKey(a, 1, nominal), 0)
+        fire(key)
+        // Watched the whole time: no ring state, no ring notification (the one with Dismiss and Snooze).
+        var rang = false
+        val deadline = System.currentTimeMillis() + 15_000L
+        while (System.currentTimeMillis() < deadline && notifications.activeNotifications.none { it.id == 1000 + id.toInt() }) {
+            if (RingingState.active.value != null || ringingNotification()?.actions?.isNotEmpty() == true) rang = true
+            Thread.sleep(50)
+        }
+        val missed = notifications.activeNotifications.firstOrNull { it.id == 1000 + id.toInt() }?.notification
+        assertNotNull("reported missed", missed)
+        val title = missed!!.extras.getString(Notification.EXTRA_TITLE)
+        assertEquals("with the alarm's name", "Missed: ${graph.settings.displayName(runBlocking { graph.repository.get(id)!! })}", title)
+        assertTrue(title, title!!.contains("Late ring", ignoreCase = true))
+        waitFor("the service it started is gone") { ringingNotification() == null }
+        Thread.sleep(1_000)
+        if (RingingState.active.value != null || ringingNotification() != null) rang = true
+        assertTrue("it never rang", !rang)
+        val state = runBlocking { graph.repository.ringState() }
+        assertTrue("nothing due", state.attempts.isEmpty())
+        assertEquals("consumed through its own instant", nominal, state.definitions[a]!!.consumedThrough)
+        assertTrue("its switch stays on", state.definitions[a]!!.enabled)
+        val next = runBlocking { graph.repository.registrations() }[a]
+        assertNotNull("registered again", next)
+        assertTrue("for its next day", next!!.key.root.nominalAt > System.currentTimeMillis())
+        // Delivered again: nothing more.
+        notifications.cancel(1000 + id.toInt())
+        fire(key)
+        Thread.sleep(3_000)
+        assertTrue("not reported twice", notifications.activeNotifications.none { it.id == 1000 + id.toInt() })
+        assertNull(RingingState.active.value)
+    }
 }

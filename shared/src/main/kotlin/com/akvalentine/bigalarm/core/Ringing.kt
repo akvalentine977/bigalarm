@@ -101,7 +101,9 @@ data class Registration(val key: AttemptKey, val dueAt: Long)
  *   passed by less than [lateWindowMillis] and it has not been consumed, it stays registered (at its
  *   own instant, so the system delivers it at once) instead of being replaced by the next one. A
  *   reschedule that runs while a ring is on its way therefore cannot skip that ring. The same holds
- *   for a pending snooze. Older than that, the ring is over and is not replayed.
+ *   for a pending snooze. Older than that, the ring is over and is not replayed; a delivery of it
+ *   that still arrives is reported missed by [RingReducer], never rung ([inLateWindow] is the one
+ *   boundary for both).
  * - A dated one-off whose time has passed, and was not kept as above, is expired: consumed, never
  *   switched off.
  */
@@ -120,9 +122,8 @@ object RingPlan {
 
     fun next(def: RingDefinition, registered: Registration?, now: ZonedDateTime, lateWindowMillis: Long): Next {
         val nowMillis = now.toInstant().toEpochMilli()
-        val oldest = nowMillis - lateWindowMillis
         def.snooze?.let { snooze ->
-            if (snooze.dueAt > oldest) return Next.Register(snooze.key, snooze.dueAt)
+            if (inLateWindow(snooze.dueAt, nowMillis, lateWindowMillis)) return Next.Register(snooze.key, snooze.dueAt)
         }
         if (!def.enabled || def.finished) return Next.None
         val consumed = def.consumedThrough
@@ -131,7 +132,7 @@ object RingPlan {
             registered.key.root.alarmUuid == def.uuid &&
             registered.key.root.generation == def.generation &&
             registered.dueAt <= nowMillis &&
-            registered.dueAt > oldest &&
+            inLateWindow(registered.dueAt, nowMillis, lateWindowMillis) &&
             (consumed == null || registered.key.root.nominalAt > consumed)
         ) {
             return Next.Register(registered.key, registered.dueAt)
@@ -149,6 +150,14 @@ object RingPlan {
         }
         return Next.None
     }
+
+    /**
+     * True while an attempt due at [dueAt] is still due at [now] (epoch millis): it has passed by
+     * less than [lateWindowMillis]. The one boundary of the late window: [next] keeps a due attempt
+     * registered exactly while this holds, and [RingReducer] rings a delivery exactly while it holds
+     * and reports it missed after, so a registration that is kept is one that rings when delivered.
+     */
+    fun inLateWindow(dueAt: Long, now: Long, lateWindowMillis: Long): Boolean = dueAt > now - lateWindowMillis
 
     /**
      * The attempt a registration of the released builds (no key, only the row id) was made for,

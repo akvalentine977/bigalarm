@@ -39,8 +39,6 @@ class RingCoordinator(
     private val scheduler: AlarmScheduler,
     private val policy: () -> RingPolicy,
     private val clock: () -> ZonedDateTime = ZonedDateTime::now,
-    /** How long a due ring that was not delivered stays due (see [RingPlan]); the auto-silence time. */
-    private val lateWindowMillis: () -> Long = { policy().timeoutMillis },
     /** Where each decision is logged (the app's log; ids and times only, never names). */
     private val log: (String) -> Unit = {},
 ) : RingEvents {
@@ -60,7 +58,9 @@ class RingCoordinator(
     /** Makes the decision for the event [of] builds from the injected clock's now (epoch millis). */
     suspend fun dispatch(of: (now: Long) -> RingEvent): RingStep = scheduler.lock.withLock {
         val event = of(clock().toInstant().toEpochMilli())
-        val step = RingReducer.reduce(repository.ringState(), event, policy())
+        // The reducer's late window is the scheduler's own, so a registration the reconcile keeps is
+        // one this rings when it is delivered, and one it has moved on from is reported missed.
+        val step = RingReducer.reduce(repository.ringState(), event, policy().copy(lateWindowMillis = scheduler.lateWindowMillis()))
         repository.applyRing(step.effects)
         scheduler.reconcile()
         val outputEffects = step.effects.filterNot { it.persistent }
@@ -86,7 +86,7 @@ class RingCoordinator(
      */
     suspend fun legacyAttempt(alarmId: Long): AttemptKey? = scheduler.lock.withLock {
         val def = repository.ringDefinitions().firstOrNull { it.id == alarmId } ?: return@withLock null
-        RingPlan.legacy(def, clock(), lateWindowMillis())
+        RingPlan.legacy(def, clock(), scheduler.lateWindowMillis())
     }
 
     /** True while an attempt is due (ringing or queued), also one a process that died left behind. */
