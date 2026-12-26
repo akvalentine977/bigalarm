@@ -59,6 +59,8 @@ object Tags {
     const val AUTO_SILENCE_MORE = "auto-silence-more"
     const val AUTO_SILENCE_VALUE = "auto-silence-value"
     const val ALARM_SOUND = "alarm-sound"
+    const val ADD_TO_HOME = "add-to-home"
+    const val ADD_TO_HOME_RESULT = "add-to-home-result"
 
     const val STATUS_SUMMARY = "status-summary"
     const val OPEN_STATUS = "open-status"
@@ -84,6 +86,9 @@ object Texts {
         "does not start this app, so an alarm due between the restart and the first unlock does not ring."
     const val NEEDS_PERMISSION = "Needs permission: not scheduled"
     const val SCHEDULED = "Scheduled on this phone"
+    const val ADD_TO_HOME = "Add to home screen"
+    const val ADD_TO_HOME_ASKED = "Asked the home screen to add Big Alarm. Confirm it there."
+    const val ADD_TO_HOME_REFUSED = "This home screen does not take the request. Drag Big Alarm from the app list instead."
     const val ALARM_SOUND = "Alarms with sound play the phone's alarm sound, on the alarm volume. " +
         "Change it in the phone's own sound settings."
     const val DND = "Alarms ring as alarms: the alarm sound and the alarm notification category. Whether they " +

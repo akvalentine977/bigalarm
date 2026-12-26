@@ -33,7 +33,7 @@ val DraftSaver: Saver<AlarmDraft?, Any> = Saver(
  * editor's Back drops the draft unsaved, as the watch's swipe does.
  */
 @Composable
-fun PhoneAppContent(graph: PhoneGraph, actions: SystemActions = SystemActions.None) {
+fun PhoneAppContent(graph: PhoneGraph, actions: SystemActions = SystemActions.None, addToHome: () -> Boolean = { false }) {
     val scope = rememberCoroutineScope()
     var screen by rememberSaveable { mutableStateOf(Screen.LIST) }
     var draft by rememberSaveable(stateSaver = DraftSaver) { mutableStateOf<AlarmDraft?>(null) }
@@ -82,7 +82,7 @@ fun PhoneAppContent(graph: PhoneGraph, actions: SystemActions = SystemActions.No
                 )
             }
         }
-        Screen.SETTINGS -> SettingsScreen(graph.settings, onBack = { toList() })
+        Screen.SETTINGS -> SettingsScreen(graph.settings, onBack = { toList() }, addToHome = addToHome)
         Screen.STATUS -> StatusScreen(graph, actions, onBack = { toList() })
     }
 }

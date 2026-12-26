@@ -16,6 +16,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,10 +36,12 @@ import com.akvalentine.bigalarm.phone.logic.PhoneSettingsRules
  * The phone's own settings (see [PhoneSettings]): the size of alarm names, capitals, the app-wide
  * snooze length, how long a ring lasts before it is missed, the alarm sound (the phone's own) and
  * what a new alarm starts with. The 12/24-hour display follows the phone's own setting, as the
- * watch's follows the watch's.
+ * watch's follows the watch's. Last comes a button that asks the home screen to add the app's icon:
+ * [addToHome] makes the request and answers whether the home screen took it (the system then asks
+ * the owner to confirm; nothing is added without that).
  */
 @Composable
-fun SettingsScreen(settings: PhoneSettings, onBack: () -> Unit) {
+fun SettingsScreen(settings: PhoneSettings, onBack: () -> Unit, addToHome: () -> Boolean = { false }) {
     val scale by settings.textScale.collectAsState()
     val uppercase by settings.uppercaseNames.collectAsState()
     val snooze by settings.snoozeMinutes.collectAsState()
@@ -45,6 +50,8 @@ fun SettingsScreen(settings: PhoneSettings, onBack: () -> Unit) {
     val sound by settings.defaultSound.collectAsState()
     val ringUntilDismissed by settings.defaultRingUntilDismissed.collectAsState()
     val locale = LocalConfiguration.current.locales[0]
+    // null: not asked yet; true: the home screen took the request; false: it cannot.
+    var homeAsked by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val previewSize = NameText.listBase * scale
 
     Scaffold(containerColor = Color.Black) { padding ->
@@ -155,6 +162,20 @@ fun SettingsScreen(settings: PhoneSettings, onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color.White,
             )
+
+            SectionTitle("Home screen")
+            OutlinedButton(
+                onClick = { homeAsked = addToHome() },
+                modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch).testTag(Tags.ADD_TO_HOME),
+            ) { Text(Texts.ADD_TO_HOME) }
+            homeAsked?.let { taken ->
+                Text(
+                    if (taken) Texts.ADD_TO_HOME_ASKED else Texts.ADD_TO_HOME_REFUSED,
+                    modifier = Modifier.testTag(Tags.ADD_TO_HOME_RESULT),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

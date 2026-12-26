@@ -75,7 +75,7 @@ Verified so far:
   alarm whose time passed while the phone was off, the receiver's rules, the status screen's rows,
   and a scan of the phone's sources for anything inexact, any overlay or Do Not Disturb request
   and any ringing notification that is not local-only.
-- 53 instrumented tests in `phone` pass via `./gradlew :phone:connectedDebugAndroidTest` on an
+- 55 instrumented tests in `phone` pass via `./gradlew :phone:connectedDebugAndroidTest` on an
   Android 17 (API 37) phone **emulator only**; see "The phone app".
 - 21 instrumented tests in `shared` pass via `./gradlew :shared:connectedDebugAndroidTest` on a
   Wear OS 6 (API 36) **emulator only**: the database migrations from versions 1 and 2 to version

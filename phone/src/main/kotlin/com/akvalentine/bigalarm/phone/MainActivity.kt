@@ -3,6 +3,9 @@ package com.akvalentine.bigalarm.phone
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
@@ -60,6 +63,29 @@ class MainActivity : ComponentActivity() {
 
     private val actions = SystemActions(::fix)
 
+    /**
+     * Asks the home screen to add this app's icon (a pinned shortcut that opens the app). The
+     * system shows its own confirmation; nothing is added without the owner's tap. False when the
+     * home screen does not take such requests.
+     */
+    private fun addToHome(): Boolean = try {
+        val shortcuts = getSystemService(ShortcutManager::class.java)
+        val open = packageManager.getLaunchIntentForPackage(packageName)
+        if (shortcuts == null || open == null || !shortcuts.isRequestPinShortcutSupported) {
+            false
+        } else {
+            val info = ShortcutInfo.Builder(this, HOME_SHORTCUT_ID)
+                .setShortLabel(getString(applicationInfo.labelRes))
+                .setIcon(Icon.createWithResource(this, applicationInfo.icon))
+                .setIntent(open)
+                .build()
+            shortcuts.requestPinShortcut(info, null)
+        }
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "The home screen refused the shortcut request", e)
+        false
+    }
+
     @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -72,7 +98,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(alarms) { alarms?.let(::askForNotificationsIfNeeded) }
             PhoneTheme(graph.settings, is24h) {
                 Box(Modifier.semantics { testTagsAsResourceId = true }) {
-                    PhoneAppContent(graph, actions)
+                    PhoneAppContent(graph, actions, ::addToHome)
                 }
             }
         }
@@ -144,5 +170,6 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val TAG = "MainActivity"
         const val KEY_ASKED = "asked_for_notifications"
+        const val HOME_SHORTCUT_ID = "open-big-alarm"
     }
 }

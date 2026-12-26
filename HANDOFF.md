@@ -137,7 +137,7 @@ in a few words. That has consequences you can now undo.
   the database migrations and the ring tables) and 44 in `app`. Lint reports no errors. The warnings of `app` are all
   about newer versions being available, which is expected, see below; `phone` adds one more: its
   target SDK is not the newest. The phone app has 98 JVM tests (`./gradlew :phone:testDebugUnitTest`)
-  and 53 instrumented ones (`./gradlew :phone:connectedDebugAndroidTest`, Android 17 phone emulator
+  and 55 instrumented ones (`./gradlew :phone:connectedDebugAndroidTest`, Android 17 phone emulator
   only; its ring tests make the emulator vibrate and post notifications; `RingStopRaceTest`, in
   both apps, takes a few minutes).
 - Keep the README's Status section truthful. It separates what has been confirmed on the watch from
