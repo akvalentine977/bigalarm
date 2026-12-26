@@ -40,7 +40,9 @@ glasses and it stops at 15 alarms.
   notification with Dismiss and Snooze actions. Two alarms firing at the same minute queue up
   instead of overwriting each other, and every button, key and voice command names the ring it
   was meant for, so a stop for one never stops the other. After a configurable time the alarm
-  gives up and posts a "Missed" notification. See "How a ring is identified" below.
+  gives up and posts a "Missed" notification. A ring the system delivers later than that time (the
+  clock was moved forward past it, the watch was off or asleep) does not ring at all: it is shown
+  as missed straight away. See "How a ring is identified" below.
 - **Fast entry.** Names are typed or dictated with the watch's own input method. Names already used
   by other alarms are offered as one-tap choices. Any alarm can be duplicated.
 - **Export and import (tried on an emulator only, not yet on the watch).** Settings, Export alarms
@@ -73,17 +75,21 @@ Verified so far:
   alarm whose time passed while the phone was off, the receiver's rules, the status screen's rows,
   and a scan of the phone's sources for anything inexact, any overlay or Do Not Disturb request
   and any ringing notification that is not local-only.
-- 50 instrumented tests in `phone` pass via `./gradlew :phone:connectedDebugAndroidTest` on an
+- 53 instrumented tests in `phone` pass via `./gradlew :phone:connectedDebugAndroidTest` on an
   Android 17 (API 37) phone **emulator only**; see "The phone app".
-- 14 instrumented tests in `shared` pass via `./gradlew :shared:connectedDebugAndroidTest` on a
+- 21 instrumented tests in `shared` pass via `./gradlew :shared:connectedDebugAndroidTest` on a
   Wear OS 6 (API 36) **emulator only**: the database migrations from versions 1 and 2 to version
   3, built from the schemas in `shared/schemas/`, and the identity writes on real SQLite.
-- 28 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
+- 44 instrumented tests pass via `./gradlew :app:connectedDebugAndroidTest` on a Wear OS 6 (API 36)
   **emulator only**: the one-off date picker keeps a past date selectable, the editor and list
   refuse a one-off whose date has passed, a list row gives the name its whole first line with
   the switch below it, the identities an update must keep (the PendingIntent each alarm is
   registered under, the database file, schema version and Room identity hash, the settings file
-  and keys), and export and import from Settings and through the launcher activity's extras.
+  and keys), export and import from Settings and through the launcher activity's extras, the
+  "every N days" interval's minus and plus (1 to 90, saved as chosen, on screen at the largest
+  text), the steppers of Snooze, Ring for and Text size, and rings through the real receiver and
+  service, including one delivered in the instant the ringing service stops (`RingStopRaceTest`,
+  also in `phone`).
   None of this has been tried by hand on the watch.
 - Every library version in `gradle/libs.versions.toml` was checked against the official release
   pages on 4 Nov 2026.
@@ -362,8 +368,9 @@ What it does:
   ringing decision is the shared `RingCoordinator`'s (`core/RingReducer.kt`), on the one lock the
   watch uses, so the phone decides exactly as the watch does: two alarms in one minute ring one
   after the other, each Dismiss and Snooze names its own ring, a snooze rings once more, a ring
-  nobody answers stops after the set time and posts a "Missed" notification, a ring the process
-  lost when it died resumes once. The phone's own parts are the Android shell around them
+  nobody answers stops after the set time and posts a "Missed" notification, a ring delivered
+  later than that time is shown as missed without ringing, a ring the process lost when it died
+  resumes once. The phone's own parts are the Android shell around them
   (`phone/.../alarm/`): the receiver, a foreground service of type `systemExempted` that plays the
   phone's alarm sound (alarm audio usage) and vibrates as the alarm says, the notification on the
   alarm channel with Dismiss and Snooze, and the ringing screen (`ui/RingActivity.kt`): the time,
@@ -407,6 +414,7 @@ Limits:
   a restart and the first unlock does not ring then; after the unlock the registrations come back,
   an alarm that fell due within its ring time (5 minutes by default) rings at once, late, and an
   older one is not replayed: a one-off is shown as off, a repeating alarm waits for its next time.
+  Such an older one is not reported missed either (see "How a ring is identified").
   The status screen says this too.
 - **Do Not Disturb is Android's to decide.** The ring uses the alarm category and the alarm audio
   usage, which Android's Do Not Disturb lets through unless alarms are switched off in its
@@ -468,8 +476,8 @@ anything is played. A ring attempt is, in turn:
 - **ringing**: output on, notification shown, screen opened, the auto-silence timer running;
 - **queued** behind the one that rings, with nothing of its own on yet;
 - **over**: dismissed, snoozed (its next round is then the pending snooze), timed out (reported
-  missed; a timeout is not a dismiss), or withdrawn because the user switched the alarm off,
-  deleted or changed it.
+  missed; a timeout is not a dismiss), delivered too late (reported missed without ringing, see
+  below), or withdrawn because the user switched the alarm off, deleted or changed it.
 
 When a ring is due its occurrence is recorded as consumed at once (columns `consumedGeneration` and
 `consumedThrough`), the attempt is stored as ringing or queued (table `ring_attempts`), and the
@@ -488,7 +496,20 @@ have a pending snooze ("· snoozed" in its row).
 
 A ring that is due but not yet delivered stays registered until its auto-silence time has passed,
 so a reschedule at that moment (opening the app, a time change) cannot skip it; after that it is
-over and is not replayed. If the process dies while an alarm rings, the system restarts the
+over and is not replayed. The same time limits a delivery: Android can deliver a registration long
+after its time (after the clock is moved forward past it, or when a device that was off or dozing
+catches up). One delivered within the auto-silence time of its own due time (a snooze's from the
+snooze's time) rings, late. One delivered later does not ring: it ends as a ring nobody answered
+ends, with nothing of it started. Its occurrence is consumed, a "Missed" notification is posted
+once, a repeating alarm stays on and is registered for its next time, and a one-off shows as
+finished; whatever else rings or waits is left alone. The decision logs it as `Late`, apart from a
+timeout's `Expired`. The limit is one number, the scheduler's (`AlarmScheduler.lateWindowMillis`,
+which both apps set to the auto-silence time), read by the ringing decisions too and compared at
+one boundary (`RingPlan.inLateWindow`), so a registration the scheduler keeps is always one that
+rings when it arrives. An alarm set to ring until dismissed has the same limit. An occurrence the
+scheduler moves past without the system ever delivering it (the device was off for longer than
+that) is skipped without a "Missed" notification, as before; a dated one-off it expires that way
+stays without one even if its delivery still arrives afterwards. If the process dies while an alarm rings, the system restarts the
 service and the ring continues for the rest of its time, or, if that has passed, is reported
 missed; a ring that was decided but never started is played then. Every start of the process, a
 reboot, an app update, a clock or time-zone change and opening the app reconcile the

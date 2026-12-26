@@ -102,6 +102,11 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
   only, including real rings of the release build driven from adb; nothing about sound,
   vibration, the Pixel's lock screen or battery handling, or Android 14 to 16 is verified. Sync
   is not started. The README's "The phone app" says what it does and its limits.
+- **Not on the watch: late rings shown as missed** (owner's decision of 25 Dec 2026, branch
+  `late-rings-missed`). A ring delivered later than the auto-silence time after its own due time
+  no longer rings: it is consumed and reported missed, and the schedule moves on. Changes the
+  shared ringing decisions, so both apps. Tested on the emulators only (unit and instrumented
+  tests, and real time with the release builds and the emulator's clock moved forward).
 - **Open items.** None.
 - **Leftover.** The branch `claude/busy-clarke-x81amk` is unused. Deleting it is the owner's call.
 
@@ -126,14 +131,15 @@ in a few words. That has consequences you can now undo.
 - A build gets an annotated tag `watch-ok-YYYY-MM-DD` only after the owner says it works on the
   watch. The tag message says what was confirmed.
 - Before pushing, `./gradlew :app:assembleRelease :shared:testDebugUnitTest :app:lintDebug
-  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 151
+  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 229
   unit tests in `shared` and 12 in `app` (`./gradlew :app:testDebugUnitTest`), and, on an
-  emulator only, 14 instrumented tests in `shared` (`./gradlew :shared:connectedDebugAndroidTest`:
-  the database migrations) and 28 in `app`. Lint reports no errors. The warnings of `app` are all
+  emulator only, 21 instrumented tests in `shared` (`./gradlew :shared:connectedDebugAndroidTest`:
+  the database migrations and the ring tables) and 44 in `app`. Lint reports no errors. The warnings of `app` are all
   about newer versions being available, which is expected, see below; `phone` adds one more: its
-  target SDK is not the newest. The phone app has 96 JVM tests (`./gradlew :phone:testDebugUnitTest`)
-  and 50 instrumented ones (`./gradlew :phone:connectedDebugAndroidTest`, Android 17 phone emulator
-  only; its ring tests make the emulator vibrate and post notifications).
+  target SDK is not the newest. The phone app has 98 JVM tests (`./gradlew :phone:testDebugUnitTest`)
+  and 53 instrumented ones (`./gradlew :phone:connectedDebugAndroidTest`, Android 17 phone emulator
+  only; its ring tests make the emulator vibrate and post notifications; `RingStopRaceTest`, in
+  both apps, takes a few minutes).
 - Keep the README's Status section truthful. It separates what has been confirmed on the watch from
   what has merely been built, and it is updated whenever the owner reports a result.
 - Do what was asked and stop there. Features are added when the owner asks for them.
@@ -211,6 +217,28 @@ Connecting to the watch has its own quirks:
 - In a Compose test, `Espresso.closeSoftKeyboard()` hung a phone emulator run (in the rotation
   test, so after an orientation change); the phone editor's name field has a Done action that
   clears focus, and tests use that instead.
+- A ringing service carries out a decision's effects on its main thread and skips them all once
+  it has begun to stop. A decision that leaves nothing due stops the service straight after, and
+  on the phone emulator a late delivery was decided `Late` but its "Missed" notification never
+  appeared in about half the runs that followed a ring (the stop got there first; the exact
+  interleaving was not pinned down: it never happened with extra logging in place). A "missed"
+  report needs nothing of the service, so both services now post it as the decision is handed
+  over (`deliver`), with a `Missed <key>` log line.
+- A ringing service must stop only for the newest start Android has issued to it. Its stop check
+  resumes on the main thread as a coroutine step, and a start command already issued (a second
+  alarm, a snooze's re-ring, a Dismiss in that instant) can still be queued behind it; a plain
+  `stopSelf()` then left that command to an instance on its way out, which decided the ring (or
+  lost it with the coroutine cancelled in `onDestroy`) and never sounded it. On the emulators,
+  30 rounds of "a ring ends and B is delivered in that instant" left B unrung in 2 to 20 rounds
+  per scenario before the fix (`RingStopRaceTest` in both apps). Both services now keep the
+  newest start id and stop with `stopSelfResult(id)` (`RingServiceStop`, unit-tested), which
+  Android refuses while a newer start is on its way; nothing is released until it agrees.
+- Android drops an update of a notification when the app posts too fast (logcat: "Package enqueue
+  rate is ... Shedding events"). The ringing notification replaces the placeholder posted on
+  every start, so when one ring follows another its update could be dropped, leaving the
+  placeholder ("Alarm") with no Dismiss or Snooze, and on the phone no full-screen request.
+  Both services now check a second later that the shown notification is the ring's (an extra
+  names the attempt) and post it again if not, up to five times.
 
 **This watch**
 
@@ -236,6 +264,8 @@ None of these has been reported on. Treat them as unverified, not as broken.
 - A ring resumed after the app's process died mid-ring (shown on an emulator only, with
   `am crash`), and the late ring of an alarm the watch was off for, within its auto-silence time.
 - The auto-silence timeout and its "Missed" notification, and ring-until-dismissed.
+- A ring delivered later than its auto-silence time shown as missed instead of ringing (shown on
+  the emulators only, with their clocks moved forward).
 - Re-registering alarms after a reboot or a time zone change.
 - Behaviour under Do Not Disturb, bedtime mode and power saving.
 

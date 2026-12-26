@@ -4,16 +4,23 @@ import android.app.RemoteInput
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -23,6 +30,7 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.CheckboxButton
 import androidx.wear.compose.material3.DatePicker
 import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.RadioButton
@@ -269,14 +277,31 @@ fun IntervalScreen(onAnchor: () -> Unit, onDone: () -> Unit) {
         TransformingLazyColumn(state = listState, contentPadding = contentPadding) {
             item { ListHeader { Text("Interval") } }
             item {
-                Stepper(
-                    value = alarm.repeat.intervalDays.coerceIn(1, 90),
-                    onValueChange = { n -> EditDraft.update { it.copy(repeat = it.repeat.copy(intervalDays = n)) } },
-                    valueProgression = 1..90,
-                    decreaseIcon = { Text("−", fontSize = 24.sp) },
-                    increaseIcon = { Text("+", fontSize = 24.sp) },
+                // A row of this list, not the Wear Stepper: that one fills the whole screen and drew
+                // only its middle (no minus, no plus) as an item here.
+                val days = alarm.repeat.intervalDays.coerceIn(1, 90)
+                val set = { n: Int -> EditDraft.update { it.copy(repeat = it.repeat.copy(intervalDays = n.coerceIn(1, 90))) } }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text("Every ${alarm.repeat.intervalDays} days", fontSize = 20.sp)
+                    FilledTonalIconButton(
+                        onClick = { set(days - 1) },
+                        enabled = days > 1,
+                        modifier = Modifier.size(52.dp).semantics { contentDescription = "Fewer days" },
+                    ) { Text("−", fontSize = 24.sp) }
+                    Text(
+                        Format.repeat(alarm.repeat.copy(type = RepeatType.EVERY_N_DAYS, intervalDays = days)),
+                        modifier = Modifier.weight(1f),
+                        fontSize = 18.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    FilledTonalIconButton(
+                        onClick = { set(days + 1) },
+                        enabled = days < 90,
+                        modifier = Modifier.size(52.dp).semantics { contentDescription = "More days" },
+                    ) { Text("+", fontSize = 24.sp) }
                 }
             }
             item {
