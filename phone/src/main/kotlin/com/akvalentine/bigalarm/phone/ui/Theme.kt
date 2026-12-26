@@ -70,6 +70,12 @@ fun PhoneTheme(settings: PhoneSettings, is24h: Boolean, content: @Composable () 
 object NameText {
     val listBase = 24.sp
 
+    /** The ringing screen's name, before the owner's multiplier: 60 sp at the default 1.5x. */
+    val ringBase = 40.sp
+
     @Composable
     fun size(): TextUnit = listBase * LocalTextScale.current
+
+    @Composable
+    fun ringSize(): TextUnit = ringBase * LocalTextScale.current
 }

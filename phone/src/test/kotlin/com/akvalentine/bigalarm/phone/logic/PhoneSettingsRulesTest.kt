@@ -1,9 +1,10 @@
 package com.akvalentine.bigalarm.phone.logic
 
+import com.akvalentine.bigalarm.core.Alarm
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The phone's own settings: the same text sizes and snooze range as the watch's. */
+/** The phone's own settings: the same text sizes, snooze range and ring length as the watch's. */
 class PhoneSettingsRulesTest {
 
     @Test
@@ -23,6 +24,21 @@ class PhoneSettingsRulesTest {
         assertEquals(1, PhoneSettingsRules.snooze(0))
         assertEquals(60, PhoneSettingsRules.snooze(61))
         assertEquals(25, PhoneSettingsRules.snooze(25))
+    }
+
+    @Test
+    fun theRingLengthBeforeMissedIsTheWatchesFiveMinutesWithinOneToSixty() {
+        assertEquals(5, PhoneSettingsRules.DEFAULT_AUTO_SILENCE_MINUTES)
+        assertEquals(1, PhoneSettingsRules.autoSilence(0))
+        assertEquals(60, PhoneSettingsRules.autoSilence(61))
+        assertEquals(7, PhoneSettingsRules.autoSilence(7))
+        assertEquals(7 * 60_000L, PhoneSettingsRules.ringMillis(7))
+    }
+
+    @Test
+    fun theSnoozeUsedIsTheAlarmsOwnOrTheAppDefault() {
+        assertEquals(10, PhoneSettingsRules.effectiveSnooze(Alarm(snoozeMinutes = null), appDefault = 10))
+        assertEquals(3, PhoneSettingsRules.effectiveSnooze(Alarm(snoozeMinutes = 3), appDefault = 10))
     }
 
     @Test

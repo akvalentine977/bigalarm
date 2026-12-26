@@ -1,5 +1,11 @@
 package com.akvalentine.bigalarm.phone.ui
 
+import android.content.Intent
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.platform.LocalContext
+import com.akvalentine.bigalarm.phone.alarm.PhoneRingingState
+import com.akvalentine.bigalarm.phone.logic.AlarmStatuses
+import com.akvalentine.bigalarm.phone.logic.Requirements
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,10 +56,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The alarm list: the banner saying this build does not ring, then one row per alarm in the
- * database's order (time, then name; the watch's order), each with its name large in yellow, its
- * time, its repeat, its next ring and its switch. Switching on a one-off whose date has passed is
- * refused by the shared rule; that row then says so, and a tap on it opens the editor at the date.
+ * The alarm list: a line saying whether alarms ring on this phone (or what stops them, with the way
+ * to the status screen), "Ringing now" while one rings, then one row per alarm in the database's
+ * order (time, then name; the watch's order), each with its name large in yellow, its time, its
+ * repeat, its next ring, its status on this phone and its switch. The status is what the system
+ * answered: "Scheduled on this phone" only when the system took the registration, "Needs
+ * permission" when it refused. Switching on a one-off whose date has passed is refused by the
+ * shared rule; that row then says so, and a tap on it opens the editor at the date.
  */
 @Composable
 fun AlarmListScreen(
@@ -61,6 +70,7 @@ fun AlarmListScreen(
     onAdd: () -> Unit,
     onEdit: (id: Long, atDate: Boolean) -> Unit,
     onSettings: () -> Unit,
+    onStatus: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val alarms by remember(graph) { graph.repository.observeAll() }.collectAsState(initial = null)
@@ -77,6 +87,26 @@ fun AlarmListScreen(
     val uppercase = LocalUppercaseNames.current
     val locale = LocalConfiguration.current.locales[0]
     val rows = alarms?.let { AlarmRows.of(it, now, is24h, uppercase, locale) }
+    val snapshot by graph.system.collectAsState()
+    val problems = Requirements.problems(snapshot)
+    val ringingNow by PhoneRingingState.active.collectAsState()
+    val ledger by graph.ledger.records.collectAsState()
+    // Each alarm's status on this phone: the registration the database wants, against what the
+    // system answered. Read again whenever either changes, and every second while the list shows
+    // (the scheduler records a registration a moment after the system took it).
+    val statuses by produceState(emptyMap<Long, String>(), graph, alarms, ledger, is24h, locale) {
+        while (true) {
+            val registrations = graph.repository.registrations()
+            val zone = graph.clock().zone
+            value = graph.repository.getAllStored().associate { stored ->
+                val alarm = alarms?.firstOrNull { it.id == stored.alarm.id } ?: stored.alarm
+                val status = AlarmStatuses.of(alarm, registrations[stored.identity.uuid], ledger[stored.identity.uuid])
+                stored.alarm.id to AlarmStatuses.text(status, zone, is24h, locale)
+            }
+            delay(1_000)
+        }
+    }
+    val context = LocalContext.current
 
     Scaffold(
         containerColor = Color.Black,
@@ -119,7 +149,16 @@ fun AlarmListScreen(
                     ) { Text("Settings") }
                 }
             }
-            item { NotRingingBanner() }
+            item { StatusLine(problems.map { it.title }, onStatus) }
+            ringingNow?.let { ringing ->
+                item {
+                    Button(
+                        onClick = { context.startActivity(Intent(context, RingActivity::class.java)) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag(Tags.RINGING_NOW),
+                        colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Color.Black),
+                    ) { Text("Ringing now: ${graph.settings.displayName(ringing.alarm)}. Open", style = MaterialTheme.typography.titleLarge) }
+                }
+            }
             if (rows != null && rows.isEmpty()) {
                 item {
                     Text(
@@ -134,6 +173,7 @@ fun AlarmListScreen(
                 val refused = refusedId == row.id
                 AlarmListRow(
                     row = row,
+                    status = statuses[row.id],
                     refused = refused,
                     onToggle = { on ->
                         scope.launch {
@@ -155,7 +195,7 @@ fun AlarmListScreen(
  * screen reader reads the name part as the whole row in one sentence.
  */
 @Composable
-private fun AlarmListRow(row: AlarmRow, refused: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit) {
+private fun AlarmListRow(row: AlarmRow, status: String?, refused: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit) {
     val nameSize = NameText.size()
     Column(
         modifier = Modifier
@@ -196,6 +236,16 @@ private fun AlarmListRow(row: AlarmRow, refused: Boolean, onToggle: (Boolean) ->
                     color = if (refused) Yellow else Color.White,
                     fontWeight = if (refused) FontWeight.Bold else FontWeight.Normal,
                 )
+                if (status != null) {
+                    val warn = status.startsWith(AlarmStatuses.NEEDS_PERMISSION)
+                    Text(
+                        status,
+                        modifier = Modifier.testTag(Tags.ROW_STATUS + row.id),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (warn) Yellow else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (warn) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
             }
             Switch(
                 checked = row.enabled,
@@ -208,5 +258,37 @@ private fun AlarmListRow(row: AlarmRow, refused: Boolean, onToggle: (Boolean) ->
                     .semantics { contentDescription = "Alarm ${row.name}" },
             )
         }
+    }
+}
+
+/**
+ * The list's first line: "Alarms ring on this phone." or what stops them, in yellow, beside the
+ * button to the status screen. The text stands on its own (not inside the button), so it is read
+ * out and found by tests as it is.
+ */
+@Composable
+private fun StatusLine(problems: List<String>, onStatus: () -> Unit) {
+    val ok = problems.isEmpty()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (ok) MaterialTheme.colorScheme.surfaceContainer else Yellow)
+            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            if (ok) Texts.STATUS_ALL_GOOD else Texts.STATUS_PROBLEMS + " " + problems.joinToString("; "),
+            modifier = Modifier.weight(1f).testTag(Tags.STATUS_SUMMARY),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (ok) Color.White else Color.Black,
+        )
+        OutlinedButton(
+            onClick = onStatus,
+            modifier = Modifier.heightIn(min = MinTouch).testTag(Tags.OPEN_STATUS),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = if (ok) Yellow else Color.Black),
+        ) { Text("Status") }
     }
 }

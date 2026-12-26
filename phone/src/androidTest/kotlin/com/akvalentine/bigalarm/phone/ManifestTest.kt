@@ -1,27 +1,46 @@
 package com.akvalentine.bigalarm.phone
 
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /**
- * Part A of the phone app asks the system for nothing: the installed app (its merged manifest, as
- * the package manager read it) requests and declares no permission and has no receiver and no
- * service, so nothing in it can be woken by an alarm, a boot or a notification. Part B changes
- * this test together with the manifest.
+ * What the installed app (its merged manifest, as the package manager read it) asks the system
+ * for since part B, exactly: these permissions and no other (no overlay grant, no Do Not Disturb
+ * access, no SCHEDULE_EXACT_ALARM besides USE_EXACT_ALARM), no permission of its own, one
+ * receiver, one service (a foreground service of type systemExempted), and the ringing screen.
+ * Nothing is exported but the launcher activity, and nothing is direct-boot aware: the app does
+ * not run before the first unlock after a restart, and says so.
  */
 class ManifestTest {
 
-    private val info = targetContext.packageManager.getPackageInfo(
-        targetContext.packageName,
+    private val pm = targetContext.packageManager
+    private val pkg = targetContext.packageName
+    private val info = pm.getPackageInfo(
+        pkg,
         PackageManager.PackageInfoFlags.of(
-            (PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS or PackageManager.GET_SERVICES).toLong(),
+            (PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS or PackageManager.GET_SERVICES or PackageManager.GET_ACTIVITIES).toLong(),
         ),
     )
 
     @Test
-    fun noPermissionIsRequested() {
-        assertEquals(emptyList<String>(), info.requestedPermissions?.toList().orEmpty())
+    fun exactlyThesePermissionsAreRequested() {
+        assertEquals(
+            listOf(
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED",
+                "android.permission.POST_NOTIFICATIONS",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
+                "android.permission.USE_EXACT_ALARM",
+                "android.permission.USE_FULL_SCREEN_INTENT",
+                "android.permission.VIBRATE",
+                "android.permission.WAKE_LOCK",
+            ),
+            info.requestedPermissions?.toList().orEmpty().sorted(),
+        )
     }
 
     @Test
@@ -30,12 +49,46 @@ class ManifestTest {
     }
 
     @Test
-    fun noReceiverIsDeclared() {
-        assertEquals(emptyList<String>(), info.receivers?.map { it.name }.orEmpty())
+    fun theOneReceiverIsPrivateAndNotDirectBootAware() {
+        assertEquals(listOf("com.akvalentine.bigalarm.phone.alarm.PhoneAlarmReceiver"), info.receivers?.map { it.name }.orEmpty())
+        val receiver = info.receivers!!.single()
+        assertFalse("not exported", receiver.exported)
+        assertFalse("not direct-boot aware", receiver.directBootAware)
     }
 
     @Test
-    fun noServiceIsDeclared() {
-        assertEquals(emptyList<String>(), info.services?.map { it.name }.orEmpty())
+    fun theReceiverAnswersBootClockZoneAndUpdateButNotTheLockedBoot() {
+        fun answers(action: String) = pm.queryBroadcastReceivers(Intent(action).setPackage(pkg), PackageManager.ResolveInfoFlags.of(0))
+            .map { it.activityInfo.name }
+        val receiver = listOf("com.akvalentine.bigalarm.phone.alarm.PhoneAlarmReceiver")
+        for (action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
+            assertEquals(action, receiver, answers(action))
+        }
+        assertEquals(emptyList<String>(), answers(Intent.ACTION_LOCKED_BOOT_COMPLETED))
+    }
+
+    @Test
+    fun theOneServiceIsAPrivateSystemExemptedForegroundService() {
+        assertEquals(listOf("com.akvalentine.bigalarm.phone.alarm.PhoneRingService"), info.services?.map { it.name }.orEmpty())
+        val service = info.services!!.single()
+        assertFalse(service.exported)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED, service.foregroundServiceType)
+    }
+
+    @Test
+    fun theRingingScreenIsPrivateAndOnlyTheLauncherIsExported() {
+        val ours = info.activities.orEmpty().filter { it.name.startsWith("com.akvalentine.") }
+        assertEquals(
+            listOf("com.akvalentine.bigalarm.phone.MainActivity", "com.akvalentine.bigalarm.phone.ui.RingActivity"),
+            ours.map { it.name }.sorted(),
+        )
+        assertEquals(listOf("com.akvalentine.bigalarm.phone.MainActivity"), ours.filter { it.exported }.map { it.name })
+    }
+
+    @Test
+    fun noComponentOfTheAppIsDirectBootAware() {
+        val components = info.activities.orEmpty().filter { it.name.startsWith("com.akvalentine.") } +
+            info.receivers.orEmpty() + info.services.orEmpty()
+        assertEquals(emptyList<String>(), components.filter { it.directBootAware }.map { it.name })
     }
 }

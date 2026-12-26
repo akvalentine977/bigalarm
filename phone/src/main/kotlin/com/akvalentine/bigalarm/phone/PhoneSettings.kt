@@ -2,6 +2,8 @@ package com.akvalentine.bigalarm.phone
 
 import android.content.Context
 import androidx.core.content.edit
+import com.akvalentine.bigalarm.core.Alarm
+import com.akvalentine.bigalarm.core.NameFormat
 import com.akvalentine.bigalarm.phone.logic.NewAlarmDefaults
 import com.akvalentine.bigalarm.phone.logic.PhoneSettingsRules
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,12 +11,13 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The phone's own settings, kept on the phone only (SharedPreferences [fileName]), as the watch
- * keeps its own: the text size of alarm names, capitals, the app-wide snooze length and the
+ * keeps its own: the text size of alarm names, capitals, the app-wide snooze length (used by every
+ * ring of an alarm without its own), how long a ring lasts before it is reported missed, and the
  * defaults of a new alarm. The 12/24-hour display follows the phone's system setting, as the
  * watch's follows the watch's; there is no setting for it in either app.
  *
- * Not here, because they only matter once the phone rings (part B): how long a ring lasts before
- * it is marked missed, the alarm sound, voice control, and the permission status lines.
+ * The alarm sound is the phone's default alarm sound, as on the watch (no choice in the app).
+ * Voice control is not on the phone.
  */
 class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
 
@@ -39,6 +42,19 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
     private val _defaultRingUntilDismissed = MutableStateFlow(prefs.getBoolean(KEY_DEFAULT_RING_UNTIL_DISMISSED, false))
     val defaultRingUntilDismissed: StateFlow<Boolean> = _defaultRingUntilDismissed
 
+    private val _autoSilenceMinutes = MutableStateFlow(
+        PhoneSettingsRules.autoSilence(prefs.getInt(KEY_AUTO_SILENCE, PhoneSettingsRules.DEFAULT_AUTO_SILENCE_MINUTES)),
+    )
+
+    /** How long a ring lasts before it stops and is reported missed (unless the alarm rings until dismissed). */
+    val autoSilenceMinutes: StateFlow<Int> = _autoSilenceMinutes
+
+    /** The snooze a ring of [alarm] uses: its own length, or the app-wide one. */
+    fun effectiveSnoozeMinutes(alarm: Alarm): Int = PhoneSettingsRules.effectiveSnooze(alarm, snoozeMinutes.value)
+
+    /** The name as shown now: the shared abbreviations, and capitals if that setting is on. */
+    fun displayName(alarm: Alarm): String = NameFormat.display(alarm.name, uppercaseNames.value)
+
     fun newAlarmDefaults(): NewAlarmDefaults =
         NewAlarmDefaults(defaultVibrate.value, defaultSound.value, defaultRingUntilDismissed.value)
 
@@ -56,6 +72,12 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
         val value = PhoneSettingsRules.snooze(minutes)
         _snoozeMinutes.value = value
         prefs.edit { putInt(KEY_SNOOZE, value) }
+    }
+
+    fun setAutoSilenceMinutes(minutes: Int) {
+        val value = PhoneSettingsRules.autoSilence(minutes)
+        _autoSilenceMinutes.value = value
+        prefs.edit { putInt(KEY_AUTO_SILENCE, value) }
     }
 
     fun setDefaultVibrate(value: Boolean) {
@@ -79,6 +101,7 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
         private const val KEY_TEXT_SCALE = "text_scale"
         private const val KEY_UPPERCASE_NAMES = "uppercase_names"
         private const val KEY_SNOOZE = "snooze_minutes"
+        private const val KEY_AUTO_SILENCE = "auto_silence_minutes"
         private const val KEY_DEFAULT_VIBRATE = "default_vibrate"
         private const val KEY_DEFAULT_SOUND = "default_sound"
         private const val KEY_DEFAULT_RING_UNTIL_DISMISSED = "default_ring_until_dismissed"

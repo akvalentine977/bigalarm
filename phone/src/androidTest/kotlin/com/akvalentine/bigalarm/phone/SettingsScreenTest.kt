@@ -13,13 +13,14 @@ import com.akvalentine.bigalarm.phone.logic.AlarmDraft
 import com.akvalentine.bigalarm.phone.logic.NewAlarmDefaults
 import com.akvalentine.bigalarm.phone.logic.SaveOutcome
 import com.akvalentine.bigalarm.phone.ui.Tags
+import com.akvalentine.bigalarm.phone.ui.Texts
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
-/** The phone's own settings change what the list and a new alarm show, and are kept. */
+/** The phone's own settings change what the list, a new alarm and a ring do, and are kept. */
 class SettingsScreenTest {
 
     @get:Rule
@@ -79,5 +80,19 @@ class SettingsScreenTest {
         compose.onNodeWithTag(Tags.RING_UNTIL_DISMISSED).performScrollTo().assertIsOn()
         compose.onNodeWithTag(Tags.VIBRATE).performScrollTo().assertIsOn()
         compose.onNodeWithTag(Tags.SNOOZE).performScrollTo().assertTextEquals("Snooze length: App default (11 min)")
+    }
+
+    @Test
+    fun howLongARingLastsIsSetHereAndKept() {
+        compose.showPhone(graph)
+        compose.waitForTag(Tags.OPEN_SETTINGS)
+        compose.inList(Tags.OPEN_SETTINGS).performClick()
+        compose.waitForTag(Tags.SETTINGS)
+        compose.onNodeWithTag(Tags.AUTO_SILENCE_VALUE).performScrollTo().assertTextEquals("5 min")
+        compose.onNodeWithTag(Tags.AUTO_SILENCE_MORE).performScrollTo().performClick()
+        compose.onNodeWithTag(Tags.AUTO_SILENCE_VALUE).assertTextEquals("6 min")
+        assertEquals(6, graph.settings.autoSilenceMinutes.value)
+        assertEquals(6, PhoneSettings(targetContext, "settings-test-settings").autoSilenceMinutes.value)
+        compose.onNodeWithTag(Tags.ALARM_SOUND, useUnmergedTree = true).performScrollTo().assertTextEquals(Texts.ALARM_SOUND)
     }
 }

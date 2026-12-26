@@ -71,18 +71,20 @@ class PhoneWrites(private val repository: AlarmRepository, private val actions: 
     companion object {
         /**
          * The phone's writes over [repository]. [system] is where the shared actions register
-         * alarms with the system: [NotScheduling] in part A. Nothing on the phone rings, so the
-         * ringing decisions are told nothing ([RingEvents.None]).
+         * alarms with the system (the shared AlarmScheduler, see [PhoneAlarms]), and [rings] the
+         * ringing decisions they tell about a switch-off, a delete or a change, so nothing
+         * obsolete keeps ringing (the shared RingCoordinator).
          */
         fun create(
             repository: AlarmRepository,
             origin: () -> String,
             newUuid: () -> String = { UUID.randomUUID().toString() },
             clock: () -> ZonedDateTime = ZonedDateTime::now,
-            system: SystemAlarms = NotScheduling,
+            system: SystemAlarms,
+            rings: RingEvents,
         ): PhoneWrites = PhoneWrites(
             repository,
-            AlarmActions(repository, system, origin, newUuid, rings = RingEvents.None, clock = clock),
+            AlarmActions(repository, system, origin, newUuid, rings = rings, clock = clock),
         )
     }
 }

@@ -17,9 +17,13 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import com.akvalentine.bigalarm.core.AttemptKey
 import com.akvalentine.bigalarm.data.AlarmDatabase
+import com.akvalentine.bigalarm.phone.logic.SystemAlarmClock
+import com.akvalentine.bigalarm.phone.logic.SystemSnapshot
 import com.akvalentine.bigalarm.phone.ui.PhoneAppContent
 import com.akvalentine.bigalarm.phone.ui.PhoneTheme
+import com.akvalentine.bigalarm.phone.ui.SystemActions
 import com.akvalentine.bigalarm.phone.ui.Tags
 import kotlinx.coroutines.runBlocking
 import org.junit.rules.ExternalResource
@@ -37,25 +41,49 @@ fun fixedNow(zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime = ZonedDateTi
 
 /**
  * A graph over an in-memory database and settings of the test's own (cleared first), with a fixed
- * clock: nothing the phone app itself stored on the device is read or changed.
+ * clock: nothing the phone app itself stored on the device is read or changed. Registrations go to
+ * [alarmClock], by default one kept in memory ([MemoryAlarmClock]), so screen tests register
+ * nothing with the emulator's AlarmManager; null is the real one. The system's permission state is
+ * [system] (everything granted by default), not the emulator's.
  */
-fun testGraph(clock: () -> ZonedDateTime = { fixedNow() }, settingsName: String = "settings-test"): PhoneGraph {
+fun testGraph(
+    clock: () -> ZonedDateTime = { fixedNow() },
+    settingsName: String = "settings-test",
+    alarmClock: SystemAlarmClock? = MemoryAlarmClock(),
+    system: () -> SystemSnapshot = { SystemSnapshot.ALL_GRANTED },
+): PhoneGraph {
     targetContext.deleteSharedPreferences(settingsName)
     val db = Room.inMemoryDatabaseBuilder(targetContext, AlarmDatabase::class.java).build()
-    return PhoneGraph(targetContext, clock, db, PhoneSettings(targetContext, settingsName))
+    return PhoneGraph(targetContext, clock, db, PhoneSettings(targetContext, settingsName), alarmClock, system)
+}
+
+/** The system's alarm clock kept in memory: registrations by key; [allowed] is canScheduleExactAlarms. */
+class MemoryAlarmClock : SystemAlarmClock {
+    @Volatile var allowed = true
+    val registered = java.util.concurrent.ConcurrentHashMap<AttemptKey, Long>()
+
+    override fun canScheduleExact(): Boolean = allowed
+
+    override fun setAlarmClock(alarmId: Long, key: AttemptKey, atMillis: Long) {
+        registered[key] = atMillis
+    }
+
+    override fun cancel(key: AttemptKey) {
+        registered.remove(key)
+    }
 }
 
 /** The whole phone app, as the activity shows it, in US English and at [fontScale]. */
-fun ComposeContentTestRule.showPhone(graph: PhoneGraph, is24h: Boolean = false, fontScale: Float? = null) {
-    setContent { PhoneUnderTest(graph, is24h, fontScale) }
+fun ComposeContentTestRule.showPhone(graph: PhoneGraph, is24h: Boolean = false, fontScale: Float? = null, actions: SystemActions = SystemActions.None) {
+    setContent { PhoneUnderTest(graph, is24h, fontScale, actions) }
 }
 
 @Composable
-fun PhoneUnderTest(graph: PhoneGraph, is24h: Boolean = false, fontScale: Float? = null) {
+fun PhoneUnderTest(graph: PhoneGraph, is24h: Boolean = false, fontScale: Float? = null, actions: SystemActions = SystemActions.None) {
     InEnglish {
         val density = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale ?: density.fontScale)) {
-            PhoneTheme(graph.settings, is24h) { PhoneAppContent(graph) }
+            PhoneTheme(graph.settings, is24h) { PhoneAppContent(graph, actions) }
         }
     }
 }

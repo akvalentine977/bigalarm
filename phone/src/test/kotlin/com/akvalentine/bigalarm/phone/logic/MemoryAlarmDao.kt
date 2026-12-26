@@ -12,10 +12,10 @@ import kotlinx.coroutines.flow.map
 
 /**
  * An in-memory [AlarmDao] for the phone's JVM tests: the alarm rows and tombstones, following the
- * SQL in [AlarmDao] for every query the phone's writes reach (Room's upsert returns the new id for
- * an insert and -1 for an update). The ring bookkeeping is never reached by the phone in part A,
- * so those calls fail the test. [writes] records every write, so a test can assert that a refused
- * save wrote nothing.
+ * SQL in [AlarmDao] for every query the phone's writes and its ringing reach (Room's upsert
+ * returns the new id for an insert and -1 for an update), including the ring bookkeeping the
+ * shared scheduler and ringing decisions write. [writes] records every write to a row or an
+ * attempt, so a test can assert that a refused save wrote nothing.
  */
 class MemoryAlarmDao : AlarmDao {
     private val rows = MutableStateFlow<Map<Long, AlarmEntity>>(emptyMap())
@@ -92,27 +92,76 @@ class MemoryAlarmDao : AlarmDao {
         ))
     }
 
-    override suspend fun setSnoozed(id: Long, until: Long) = unexpected("setSnoozed")
+    override suspend fun setSnoozed(id: Long, until: Long) {
+        writes += "setSnoozed $id"
+        val row = rows.value[id] ?: return
+        rows.value = rows.value + (id to row.copy(snoozedUntil = until, snoozeRootAt = until, snoozeRound = 1))
+    }
 
-    override suspend fun markConsumed(uuid: String, generation: Long, nominalAt: Long): Int = unexpected("markConsumed")
+    // ---- The bookkeeping of rings, as the SQL in AlarmDao says (part B: the phone rings) ----
 
-    override suspend fun consumeSnooze(uuid: String, generation: Long, rootAt: Long, round: Int): Int = unexpected("consumeSnooze")
+    private val attempts = MutableStateFlow<Map<List<Any>, RingAttemptEntity>>(emptyMap())
+    private val registrationRows = MutableStateFlow<Map<String, RingRegistrationEntity>>(emptyMap())
 
-    override suspend fun putSnooze(uuid: String, generation: Long, rootAt: Long, round: Int, until: Long): Int = unexpected("putSnooze")
+    /** The registrations recorded by the scheduler, by alarm uuid. */
+    val registrations: Map<String, RingRegistrationEntity> get() = registrationRows.value
 
-    override suspend fun clearSnooze(uuid: String) = unexpected("clearSnooze")
+    private fun RingAttemptEntity.id(): List<Any> = listOf(alarmUuid, generation, nominalAt, round)
 
-    override suspend fun getAttempts(): List<RingAttemptEntity> = unexpected("getAttempts")
+    private fun updateWhere(uuid: String, write: String, change: (AlarmEntity) -> AlarmEntity?): Int {
+        writes += write
+        var n = 0
+        rows.value = rows.value.mapValues { (_, row) -> if (row.uuid != uuid) row else change(row)?.also { n++ } ?: row }
+        return n
+    }
 
-    override suspend fun putAttempt(attempt: RingAttemptEntity) = unexpected("putAttempt")
+    override suspend fun markConsumed(uuid: String, generation: Long, nominalAt: Long): Int =
+        updateWhere(uuid, "markConsumed ${uuid.take(8)} $generation $nominalAt") { row ->
+            val later = row.consumedGeneration == generation && row.consumedThrough != null && row.consumedThrough!! >= nominalAt
+            if (row.generation != generation || later) null else row.copy(consumedGeneration = generation, consumedThrough = nominalAt)
+        }
 
-    override suspend fun removeAttempt(uuid: String, generation: Long, nominalAt: Long, round: Int) = unexpected("removeAttempt")
+    override suspend fun consumeSnooze(uuid: String, generation: Long, rootAt: Long, round: Int): Int =
+        updateWhere(uuid, "consumeSnooze ${uuid.take(8)}") { row ->
+            val until = row.snoozedUntil
+            if (row.generation != generation || until == null || (row.snoozeRootAt ?: until) != rootAt || maxOf(row.snoozeRound, 1) != round) {
+                null
+            } else {
+                row.copy(snoozedUntil = null, snoozeRootAt = null, snoozeRound = 0)
+            }
+        }
 
-    override suspend fun getRegistrations(): List<RingRegistrationEntity> = unexpected("getRegistrations")
+    override suspend fun putSnooze(uuid: String, generation: Long, rootAt: Long, round: Int, until: Long): Int =
+        updateWhere(uuid, "putSnooze ${uuid.take(8)}") { row ->
+            if (row.generation != generation) null else row.copy(snoozedUntil = until, snoozeRootAt = rootAt, snoozeRound = round)
+        }
 
-    override suspend fun putRegistration(registration: RingRegistrationEntity) = unexpected("putRegistration")
+    override suspend fun clearSnooze(uuid: String) {
+        updateWhere(uuid, "clearSnooze ${uuid.take(8)}") { it.copy(snoozedUntil = null, snoozeRootAt = null, snoozeRound = 0) }
+    }
 
-    override suspend fun removeRegistration(uuid: String) = unexpected("removeRegistration")
+    override suspend fun getAttempts(): List<RingAttemptEntity> = attempts.value.values.sortedBy { it.seq }
+
+    override suspend fun putAttempt(attempt: RingAttemptEntity) {
+        writes += "putAttempt"
+        attempts.value = attempts.value + (attempt.id() to attempt)
+    }
+
+    override suspend fun removeAttempt(uuid: String, generation: Long, nominalAt: Long, round: Int) {
+        writes += "removeAttempt"
+        val id = listOf<Any>(uuid, generation, nominalAt, round)
+        attempts.value = attempts.value.filterKeys { it != id }
+    }
+
+    override suspend fun getRegistrations(): List<RingRegistrationEntity> = registrationRows.value.values.sortedBy { it.alarmUuid }
+
+    override suspend fun putRegistration(registration: RingRegistrationEntity) {
+        registrationRows.value = registrationRows.value + (registration.alarmUuid to registration)
+    }
+
+    override suspend fun removeRegistration(uuid: String) {
+        registrationRows.value = registrationRows.value - uuid
+    }
 
     override fun observeNames(): Flow<List<String>> = rows.map { r -> r.values.map { it.name }.filter { it.isNotEmpty() }.distinct().sorted() }
 
@@ -122,7 +171,4 @@ class MemoryAlarmDao : AlarmDao {
     }
 
     override suspend fun getTombstones(): List<DeletedAlarmEntity> = deleted.values.sortedWith(compareBy({ it.deletedAt }, { it.uuid }))
-
-    /** The phone registers nothing with the system in part A, so nothing may reach ring bookkeeping. */
-    private fun unexpected(call: String): Nothing = throw AssertionError("the phone reached ring bookkeeping: $call")
 }

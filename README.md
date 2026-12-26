@@ -63,11 +63,17 @@ Verified so far:
   in-memory stand-ins for the database and for AlarmManager; and each alarm's identity through
   every write (see "Alarm identity" below). 12 more pass via
   `./gradlew :app:testDebugUnitTest`: the export file on disk and what an import is offered from
-  the file or from an intent's extras. 54 pass via `./gradlew :phone:testDebugUnitTest`: the phone
+  the file or from an intent's extras. 96 pass via `./gradlew :phone:testDebugUnitTest`: the phone
   app's own rules (its draft and its saved form, the stale-draft check, calendar dates from the
   date picker west and east of UTC, the next-ring text of every repeat mode, the list's rows, its
-  settings, and its writes through the shared `AlarmActions` against an in-memory database).
-- 34 instrumented tests in `phone` pass via `./gradlew :phone:connectedDebugAndroidTest` on an
+  settings, and its writes through the shared `AlarmActions` against an in-memory database), and
+  since part B its scheduling and ringing wired as the app wires them: one exact registration per
+  alarm, cancellation on switch-off and delete, "needs permission" when exact alarms are refused
+  (and nothing registered), recovery when they are allowed again, time-zone and clock changes, an
+  alarm whose time passed while the phone was off, the receiver's rules, the status screen's rows,
+  and a scan of the phone's sources for anything inexact, any overlay or Do Not Disturb request
+  and any ringing notification that is not local-only.
+- 50 instrumented tests in `phone` pass via `./gradlew :phone:connectedDebugAndroidTest` on an
   Android 17 (API 37) phone **emulator only**; see "The phone app".
 - 14 instrumented tests in `shared` pass via `./gradlew :shared:connectedDebugAndroidTest` on a
   Wear OS 6 (API 36) **emulator only**: the database migrations from versions 1 and 2 to version
@@ -200,8 +206,9 @@ The repository has three modules:
 - `shared` is an Android library both apps use: the `core` model and rules, the Room database and
   scheduling. It has no manifest entries and no permissions of its own.
 - `phone` is the phone app. It lists, adds, edits, duplicates and deletes alarms in its own
-  database on the phone, through the same write path as the watch, but it **does not ring**: it
-  registers nothing with the system and declares no permissions (see "The phone app" below).
+  database on the phone, through the same write path as the watch, and rings them on the phone
+  through the same scheduling and ringing rules (see "The phone app" below). It does not sync
+  with the watch.
   Build it with `./gradlew :phone:assembleDebug`; the APK ends up at
   `phone/build/outputs/apk/debug/phone-debug.apk`.
 
@@ -325,15 +332,15 @@ read a new file too. `core/AlarmBackup.kt` (in `shared`) reads and writes it, an
 
 ## The phone app
 
-**Plan milestone 4, part A. Tried on an Android 17 phone emulator only, not on any phone. It does
-not ring.**
+**Plan milestone 4, parts A and B. Tried on an Android 17 (API 37) phone emulator only, not on any
+phone.** Nothing has been installed on the owner's phone.
 
-What it does now:
+What it does:
 
 - **The alarm list**: each alarm's name large and yellow on black (the same abbreviations and
   capitals as the watch, and the same text-size multiplier on top of the system font size), its
-  time in the phone's 12- or 24-hour format, its repeat, an on/off switch and its next ring as a
-  date and time. In the watch's order (time, then name). An empty list says so.
+  time in the phone's 12- or 24-hour format, its repeat, an on/off switch, its next ring as a
+  date and time, and its status on this phone (below). In the watch's order (time, then name).
 - **Add and edit**: name (with one-tap reuse of names already used), time, every repeat mode the
   watch has (once, once on a date, every day, chosen days of the week, every N days from a start
   date), the alarm's own snooze length or the app default, ring until dismissed, vibrate and
@@ -350,25 +357,69 @@ What it does now:
   of an alarm that was changed since it was opened (its revision moved on) is refused with a
   choice: reload, or keep the changes and save them over it. A draft of an alarm that was deleted
   meanwhile can be saved as a new alarm or discarded. Nothing is written until the user chooses.
+- **It rings (part B).** Each alarm that will ring is registered with
+  `AlarmManager.setAlarmClock` under its ring's key, by the shared `AlarmScheduler`, and every
+  ringing decision is the shared `RingCoordinator`'s (`core/RingReducer.kt`), on the one lock the
+  watch uses, so the phone decides exactly as the watch does: two alarms in one minute ring one
+  after the other, each Dismiss and Snooze names its own ring, a snooze rings once more, a ring
+  nobody answers stops after the set time and posts a "Missed" notification, a ring the process
+  lost when it died resumes once. The phone's own parts are the Android shell around them
+  (`phone/.../alarm/`): the receiver, a foreground service of type `systemExempted` that plays the
+  phone's alarm sound (alarm audio usage) and vibrates as the alarm says, the notification on the
+  alarm channel with Dismiss and Snooze, and the ringing screen (`ui/RingActivity.kt`): the time,
+  the name large and yellow on black, and two large buttons. Registrations are reconciled when the
+  app starts or comes to the front, after a reboot (after the first unlock, below), after a clock
+  or time-zone change and after an update.
+- **The ringing screen over the lock screen** opens through the notification's full-screen
+  request, which Android allows alarm apps by default; the app never starts it from the background
+  and does not ask for the overlay grant. With the phone in use the alarm shows as a heads-up
+  notification with Dismiss and Snooze instead (Android's rule), and tapping it opens the screen.
+- **Status the owner can see.** Each alarm in the list says "Scheduled on this phone for <date,
+  time>" only when the system took its registration, "Needs permission: not scheduled" when the
+  system refused exact alarms (then nothing at all is registered for it: no less exact alarm in
+  its place), or that it is off with nothing registered. The list's first line says "Alarms ring on
+  this phone." or what stops them, and its Status button opens a screen listing exact alarms,
+  notifications, the two notification channels (a channel the owner silenced or switched off is
+  reported), the full-screen permission and battery restriction, each with a button to the system
+  screen that fixes it. Whether the watch has an alarm is not shown: that belongs to sync.
+- **Permissions**: `USE_EXACT_ALARM` (an alarm clock app; granted at install and not revocable,
+  as on the watch; `canScheduleExactAlarms` is still checked before every registration),
+  `POST_NOTIFICATIONS` (asked for when the list first holds an alarm that is on, not at first
+  launch), `USE_FULL_SCREEN_INTENT`, `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_SYSTEM_EXEMPTED`,
+  `RECEIVE_BOOT_COMPLETED`, `VIBRATE`, `WAKE_LOCK`. Nothing else: no `SYSTEM_ALERT_WINDOW`, no Do
+  Not Disturb access, no network.
 - **Settings, kept on the phone only**: the text size of names, capital letters, the app-wide
-  snooze length and what a new alarm starts with (vibrate, sound, ring until dismissed). Times
-  follow the phone's own 12/24-hour setting.
+  snooze length (used by every alarm without its own), how long a ring lasts before it is reported
+  missed (1 to 60 minutes, 5 by default, as on the watch), and what a new alarm starts with
+  (vibrate, sound, ring until dismissed). The sound is the phone's default alarm sound, as on the
+  watch. Times follow the phone's own 12/24-hour setting.
 - Its database is its own `alarms.db` on the phone, opened through the shared
   `AlarmDatabase.build`, so it has the watch's schema (version 3).
+- Its ringing and missed notifications are local-only, so the phone does not mirror them to the
+  watch as extra cards. Its channels and actions are its own (`phone_ringing`, `phone_missed`,
+  `com.akvalentine.bigalarm.phone.action.*`): it shares the watch app's application id (by the
+  plan, for sync) but no channel, action or PendingIntent.
 
-What it does not do (the list screen says so in a yellow banner):
+Limits:
 
-- **It does not ring.** It registers nothing with the system: the shared write path is given a
-  registry that does nothing (`phone/.../logic/NotScheduling.kt`, set in `PhoneGraph` in
-  `PhoneApp.kt`). Its manifest declares no permission, receiver or service; a test fails if one
-  appears. The next-ring text is worked out from the clock, not read from the system.
-- No notifications, no lock-screen ringing screen, no Dismiss or Snooze, nothing after a reboot.
-- No sync: the phone's alarms and the watch's are separate lists on separate devices.
-- No export or import, no voice control.
+- **Nothing rings before the first unlock after a restart.** The app is not direct-boot aware, so
+  Android starts it only once the phone has been unlocked after it restarted. An alarm due between
+  a restart and the first unlock does not ring then; after the unlock the registrations come back,
+  an alarm that fell due within its ring time (5 minutes by default) rings at once, late, and an
+  older one is not replayed: a one-off is shown as off, a repeating alarm waits for its next time.
+  The status screen says this too.
+- **Do Not Disturb is Android's to decide.** The ring uses the alarm category and the alarm audio
+  usage, which Android's Do Not Disturb lets through unless alarms are switched off in its
+  settings; the app asks for no Do Not Disturb access and promises nothing.
+- If notifications are not allowed, an alarm still sounds and vibrates but shows no notification
+  and cannot open its screen over the lock screen; opening the app shows "Ringing now" with the way
+  to the ringing screen.
+- Measured on the emulator only. Not verified anywhere: loudness and vibration on a real phone,
+  the Pixel's own lock screen and battery behaviour, Android 14 to 16.
+- No sync: the phone's alarms and the watch's are separate lists on separate devices. No export
+  or import, no voice control on the phone.
 
-Planned, not built: part B of milestone 4 makes the phone ring (exact alarms, the ringing
-service, notifications and their permissions, the lock-screen ringing screen, re-registration
-after a reboot) and removes the banner; milestone 5 syncs phone and watch.
+Planned, not built: milestone 5 syncs phone and watch.
 
 ## Alarm identity
 
@@ -563,8 +614,8 @@ The app on the watch is unaffected; it keeps running the last installed build.
 
 - The ringing screen opens by itself through a full-screen notification request, which Google
   documents as unsupported on Wear OS. One UI 8 Watch honours it; other watches may not.
-- The phone app does not ring and does not sync with the watch yet (see "The phone app"). Syncing
-  the two would use the Wear Data Layer API; the standalone design leaves room for it.
+- The phone app rings on its own but does not sync with the watch yet (see "The phone app").
+  Syncing the two would use the Wear Data Layer API; the standalone design leaves room for it.
 - No tile or watch-face complication yet. A tile showing the next alarm would be a natural addition.
 - The notification text uses the system font size. Only the app's own screens get the big text.
 - The notification panel (swipe right from the watch face) is drawn by the watch, and Wear OS does

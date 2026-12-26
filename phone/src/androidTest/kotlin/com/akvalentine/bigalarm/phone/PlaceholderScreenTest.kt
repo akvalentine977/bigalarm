@@ -11,7 +11,8 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 
 /**
- * The app as the launcher starts it shows the list with the banner that it does not ring yet.
+ * The app as the launcher starts it shows the list, the line saying whether alarms ring here and
+ * the way to the status screen. (Part A showed a banner that it did not ring.)
  * This file held the placeholder's test; it keeps its name because the builder's copy of `phone/`
  * keeps every file ever sent to it, so a removed file would still be compiled there.
  */
@@ -24,6 +25,7 @@ class PlaceholderScreenTest {
         private var installed: PhoneGraph? = null
 
         override fun before() {
+            instrumentation.uiAutomation.grantRuntimePermission(targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
             installed = testGraph().also { (targetContext.applicationContext as PhoneApp).replaceGraph(it) }
         }
 
@@ -37,9 +39,10 @@ class PlaceholderScreenTest {
     val rules: RuleChain = RuleChain.outerRule(graph).around(compose)
 
     @Test
-    fun launchesAndSaysThePhoneAppDoesNotRingYet() {
-        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(Tags.BANNER)).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag(Tags.BANNER).assertIsDisplayed()
+    fun launchesAndSaysWhetherAlarmsRingHere() {
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(Tags.STATUS_SUMMARY)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(Tags.STATUS_SUMMARY).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.OPEN_STATUS).assertIsDisplayed()
         compose.onNodeWithTag(Tags.ADD).assertIsDisplayed()
     }
 }

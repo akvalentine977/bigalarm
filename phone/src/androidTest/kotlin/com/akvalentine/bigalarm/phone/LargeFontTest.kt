@@ -84,7 +84,7 @@ class LargeFontTest {
         val ids = seedFive()
         compose.showPhone(graph, fontScale = 2f)
         compose.waitForTag(Tags.ROW + ids.first())
-        compose.onNodeWithTag(Tags.BANNER).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.STATUS_SUMMARY, useUnmergedTree = true).assertIsDisplayed()
         compose.savePicture("08-list-largest-font.png")
 
         for (id in ids) {

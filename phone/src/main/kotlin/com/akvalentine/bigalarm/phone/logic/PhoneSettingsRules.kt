@@ -1,5 +1,7 @@
 package com.akvalentine.bigalarm.phone.logic
 
+import com.akvalentine.bigalarm.core.Alarm
+
 /**
  * The rules of the phone's own settings (device-local, as on the watch, and never synced). The
  * values are the watch's (`data/Settings.kt` in the watch app keeps them with its storage), so the
@@ -17,6 +19,10 @@ object PhoneSettingsRules {
     /** An alarm's own snooze length; null is "use the app default". The watch's choices. */
     val ALARM_SNOOZE_CHOICES: List<Int?> = listOf(null, 1, 3, 5, 10, 15, 20, 30, 45, 60)
 
+    /** How long a ring lasts before it stops and is reported missed (the watch's auto-silence time). */
+    const val DEFAULT_AUTO_SILENCE_MINUTES = 5
+    val AUTO_SILENCE_RANGE = 1..60
+
     /** The next text size up or down from [current], stopping at either end. */
     fun stepScale(current: Float, up: Boolean): Float =
         if (up) {
@@ -26,4 +32,12 @@ object PhoneSettingsRules {
         }
 
     fun snooze(minutes: Int): Int = minutes.coerceIn(SNOOZE_RANGE)
+
+    fun autoSilence(minutes: Int): Int = minutes.coerceIn(AUTO_SILENCE_RANGE)
+
+    /** The ring length in milliseconds, as the ringing rules take it (always within the range). */
+    fun ringMillis(minutes: Int): Long = autoSilence(minutes) * 60_000L
+
+    /** The snooze a ring of [alarm] uses: its own length, or the app-wide [appDefault]. */
+    fun effectiveSnooze(alarm: Alarm, appDefault: Int): Int = alarm.snoozeMinutes ?: appDefault
 }

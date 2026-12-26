@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -34,7 +35,8 @@ import java.time.DayOfWeek
 /**
  * The real activity, on the emulator: a rotation and a recreation keep a half-filled draft, the
  * alarms outlive the activity (in the phone's own database file, opened through the shared
- * AlarmDatabase.build), the banner is shown, and times follow the phone's 12/24-hour setting.
+ * AlarmDatabase.build), the list says whether alarms ring here, and times follow the phone's 12/24-hour
+ * setting. The notification permission is granted first, so the app does not stop to ask for it.
  */
 class ActivityTest {
 
@@ -53,6 +55,11 @@ class ActivityTest {
         graphs.forEach { runCatching { it.database.close() } }
     }
 
+    @org.junit.Before
+    fun grantNotifications() {
+        instrumentation.uiAutomation.grantRuntimePermission(targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private fun install(graph: PhoneGraph): PhoneGraph = graph.also {
         graphs += it
         app.replaceGraph(it)
@@ -62,11 +69,12 @@ class ActivityTest {
         ActivityScenario.launch(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     @Test
-    fun theActivityShowsTheBannerThatThisBuildDoesNotRing() {
+    fun theActivitySaysWhetherAlarmsRingHereAndNoLongerThatItDoesNotRing() {
         install(testGraph())
         launch().use {
-            compose.waitForTag(Tags.BANNER)
-            compose.onNodeWithTag(Tags.BANNER).assertIsDisplayed().assertTextContains(Texts.BANNER)
+            compose.waitForTag(Tags.STATUS_SUMMARY)
+            compose.onNodeWithTag(Tags.STATUS_SUMMARY, useUnmergedTree = true).assertIsDisplayed().assertTextContains(Texts.STATUS_ALL_GOOD)
+            compose.onNodeWithText("does not ring", substring = true).assertDoesNotExist()
         }
     }
 
@@ -115,7 +123,7 @@ class ActivityTest {
     fun alarmsOutliveTheActivityInThePhonesOwnDatabaseFile() {
         targetContext.deleteDatabase(AlarmDatabase.NAME)
         try {
-            val first = install(PhoneGraph(targetContext, clock = { fixedNow() }, settings = PhoneSettings(targetContext, "settings-test-file")))
+            val first = install(PhoneGraph(targetContext, clock = { fixedNow() }, settings = PhoneSettings(targetContext, "settings-test-file"), alarmClock = MemoryAlarmClock()))
             launch().use {
                 compose.waitForTag(Tags.ADD)
                 compose.onNodeWithTag(Tags.ADD).performClick()
@@ -128,7 +136,7 @@ class ActivityTest {
             first.database.close()
 
             // A new graph opens the same file afresh, as a new process would.
-            val second = install(PhoneGraph(targetContext, clock = { fixedNow() }, settings = PhoneSettings(targetContext, "settings-test-file")))
+            val second = install(PhoneGraph(targetContext, clock = { fixedNow() }, settings = PhoneSettings(targetContext, "settings-test-file"), alarmClock = MemoryAlarmClock()))
             launch().use {
                 compose.waitForNode(hasText("KEPT ACROSS RESTARTS"))
                 compose.onNode(hasText("KEPT ACROSS RESTARTS")).assertIsDisplayed()

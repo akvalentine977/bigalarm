@@ -31,14 +31,16 @@ import com.akvalentine.bigalarm.phone.logic.PhoneSettingsRules
 
 /**
  * The phone's own settings (see [PhoneSettings]): the size of alarm names, capitals, the app-wide
- * snooze length and what a new alarm starts with. The 12/24-hour display follows the phone's own
- * setting, as the watch's follows the watch's.
+ * snooze length, how long a ring lasts before it is missed, the alarm sound (the phone's own) and
+ * what a new alarm starts with. The 12/24-hour display follows the phone's own setting, as the
+ * watch's follows the watch's.
  */
 @Composable
 fun SettingsScreen(settings: PhoneSettings, onBack: () -> Unit) {
     val scale by settings.textScale.collectAsState()
     val uppercase by settings.uppercaseNames.collectAsState()
     val snooze by settings.snoozeMinutes.collectAsState()
+    val ringMinutes by settings.autoSilenceMinutes.collectAsState()
     val vibrate by settings.defaultVibrate.collectAsState()
     val sound by settings.defaultSound.collectAsState()
     val ringUntilDismissed by settings.defaultRingUntilDismissed.collectAsState()
@@ -115,6 +117,31 @@ fun SettingsScreen(settings: PhoneSettings, onBack: () -> Unit) {
                 "For alarms without a snooze length of their own.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            SectionTitle("Ringing")
+            Stepper(
+                valueText = "$ringMinutes min",
+                lessDescription = "Ring for less time",
+                moreDescription = "Ring for longer",
+                onLess = { settings.setAutoSilenceMinutes(ringMinutes - 1) },
+                onMore = { settings.setAutoSilenceMinutes(ringMinutes + 1) },
+                lessTag = Tags.AUTO_SILENCE_LESS,
+                moreTag = Tags.AUTO_SILENCE_MORE,
+                valueTag = Tags.AUTO_SILENCE_VALUE,
+                lessEnabled = ringMinutes > PhoneSettingsRules.AUTO_SILENCE_RANGE.first,
+                moreEnabled = ringMinutes < PhoneSettingsRules.AUTO_SILENCE_RANGE.last,
+            )
+            Text(
+                "How long an alarm rings before it stops and is reported as missed. An alarm set to ring until dismissed does not stop.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                Texts.ALARM_SOUND,
+                modifier = Modifier.testTag(Tags.ALARM_SOUND),
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
             )
 
             SectionTitle("New alarm defaults")

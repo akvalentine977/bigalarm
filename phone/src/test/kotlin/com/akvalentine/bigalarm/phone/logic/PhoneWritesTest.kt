@@ -20,7 +20,8 @@ import java.time.ZonedDateTime
 /**
  * The phone's write path: every save goes through the shared [com.akvalentine.bigalarm.alarm.AlarmActions]
  * (and so through SaveValidation), after the draft's revision is checked against the stored one.
- * Runs against an in-memory DAO and the do-nothing system alarms the phone has in part A.
+ * Runs against an in-memory DAO and the system's alarm clock kept in memory ([FakeAlarmClock]), wired
+ * as the app wires them ([PhoneAlarms]).
  */
 class PhoneWritesTest {
 
@@ -28,12 +29,15 @@ class PhoneWritesTest {
     private val repository = AlarmRepository(dao)
     private val now = ZonedDateTime.of(2026, 12, 22, 10, 15, 0, 0, ZoneId.of(CivilDatesTest.WEST))
     private var uuids = 0
-    private val writes = PhoneWrites.create(
+    private val system = FakeAlarmClock()
+    private val writes = PhoneAlarms(
         repository,
+        system,
         origin = { "phone-test-origin" },
-        newUuid = { "123e4567-e89b-42d3-a456-42661417%04d".format(++uuids) },
+        ringMillis = { 5 * 60_000L },
         clock = { now },
-    )
+        newUuid = { "123e4567-e89b-42d3-a456-42661417%04d".format(++uuids) },
+    ).writes
     private val defaults = NewAlarmDefaults(vibrate = true, sound = false, ringUntilDismissed = false)
 
     private fun day(y: Int, m: Int, d: Int) = LocalDate.of(y, m, d).toEpochDay()

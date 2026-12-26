@@ -2,7 +2,6 @@ package com.akvalentine.bigalarm.phone.ui
 
 /** Test tags of the phone's screens, so instrumented tests find each control without its wording. */
 object Tags {
-    const val BANNER = "not-ringing-banner"
     const val LIST = "alarm-list"
     const val EMPTY = "alarm-list-empty"
     const val ADD = "add-alarm"
@@ -56,13 +55,42 @@ object Tags {
     const val DEFAULT_VIBRATE = "default-vibrate"
     const val DEFAULT_SOUND = "default-sound"
     const val DEFAULT_RING_UNTIL_DISMISSED = "default-ring-until-dismissed"
+    const val AUTO_SILENCE_LESS = "auto-silence-less"
+    const val AUTO_SILENCE_MORE = "auto-silence-more"
+    const val AUTO_SILENCE_VALUE = "auto-silence-value"
+    const val ALARM_SOUND = "alarm-sound"
+
+    const val STATUS_SUMMARY = "status-summary"
+    const val OPEN_STATUS = "open-status"
+    const val RINGING_NOW = "ringing-now"
+    const val ROW_STATUS = "alarm-row-status-"
+    const val STATUS = "status"
+    const val STATUS_ROW = "status-row-"
+    const val STATUS_FIX = "status-fix-"
+    const val BEFORE_UNLOCK = "before-unlock"
+
+    const val RING_NAME = "ring-name"
+    const val RING_TIME = "ring-time"
+    const val RING_DISMISS = "ring-dismiss"
+    const val RING_SNOOZE = "ring-snooze"
 }
 
 /** Words the tests also look for. */
 object Texts {
-    const val BANNER = "This phone app does not ring yet. It keeps a list of alarms on this phone only. " +
-        "Alarms that must ring belong on the watch."
     const val EMPTY = "No alarms yet. Tap New alarm to add one."
+    const val STATUS_ALL_GOOD = "Alarms ring on this phone."
+    const val STATUS_PROBLEMS = "Alarms may not ring as they should:"
+    const val BEFORE_UNLOCK = "After the phone restarts, alarms ring only once it has been unlocked: until then Android " +
+        "does not start this app, so an alarm due between the restart and the first unlock does not ring."
+    const val NEEDS_PERMISSION = "Needs permission: not scheduled"
+    const val SCHEDULED = "Scheduled on this phone"
+    const val ALARM_SOUND = "Alarms with sound play the phone's alarm sound, on the alarm volume. " +
+        "Change it in the phone's own sound settings."
+    const val DND = "Alarms ring as alarms: the alarm sound and the alarm notification category. Whether they " +
+        "sound during Do Not Disturb is up to the phone's Do Not Disturb settings (Android lets alarms through " +
+        "unless they are switched off there). This app does not ask for Do Not Disturb access and cannot promise to get through."
+    const val NO_SYNC = "These are this phone's own alarms. Whether the watch has them is not shown here: " +
+        "that comes with syncing, which is not built yet."
     const val PAST_DATE = "Choose a future date and time"
     const val PAST_DATE_BODY = "This one-off alarm's date and time have already passed, so it was not saved. Your changes are kept."
     const val ROW_PAST_DATE = "Date has passed. Tap to choose a future date."

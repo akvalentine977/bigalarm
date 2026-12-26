@@ -10,8 +10,8 @@ import java.util.Locale
 
 /**
  * The "next ring" text: the next time the shared schedule rules ([Schedule.nextTrigger]) give an
- * alarm, as a date and a time. Worked out from the clock, never read from the system (the phone
- * registers nothing in part A). Pure Kotlin.
+ * alarm, as a date and a time. Worked out from the clock, never read from the system (what the
+ * system holds is the row's status line, AlarmStatuses). Pure Kotlin.
  */
 object NextRing {
 

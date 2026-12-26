@@ -14,7 +14,7 @@ import com.akvalentine.bigalarm.phone.logic.AlarmDraft
 import kotlinx.coroutines.launch
 
 /** The phone app's screens. */
-enum class Screen { LIST, EDIT, SETTINGS }
+enum class Screen { LIST, EDIT, SETTINGS, STATUS }
 
 /**
  * The draft in the saved state: [AlarmDraft.toSaved] as an ArrayList (a Bundle holds it), read
@@ -26,13 +26,14 @@ val DraftSaver: Saver<AlarmDraft?, Any> = Saver(
 )
 
 /**
- * The whole phone app: the list, the editor and settings. Which screen shows and the draft being
+ * The whole phone app: the list, the editor, settings and the ringing status ([actions] are its
+ * buttons to the system's screens). Which screen shows and the draft being
  * edited are in the saved state, so a rotation, or the system recreating the process, brings the
  * user back to the same half-filled draft. Back leaves the editor or settings for the list; the
  * editor's Back drops the draft unsaved, as the watch's swipe does.
  */
 @Composable
-fun PhoneAppContent(graph: PhoneGraph) {
+fun PhoneAppContent(graph: PhoneGraph, actions: SystemActions = SystemActions.None) {
     val scope = rememberCoroutineScope()
     var screen by rememberSaveable { mutableStateOf(Screen.LIST) }
     var draft by rememberSaveable(stateSaver = DraftSaver) { mutableStateOf<AlarmDraft?>(null) }
@@ -65,6 +66,7 @@ fun PhoneAppContent(graph: PhoneGraph) {
                 }
             },
             onSettings = { screen = Screen.SETTINGS },
+            onStatus = { screen = Screen.STATUS },
         )
         Screen.EDIT -> {
             val current = draft
@@ -81,5 +83,6 @@ fun PhoneAppContent(graph: PhoneGraph) {
             }
         }
         Screen.SETTINGS -> SettingsScreen(graph.settings, onBack = { toList() })
+        Screen.STATUS -> StatusScreen(graph, actions, onBack = { toList() })
     }
 }

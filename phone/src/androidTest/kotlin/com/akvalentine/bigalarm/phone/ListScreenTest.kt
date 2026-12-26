@@ -31,7 +31,7 @@ import java.time.LocalDate
 
 /**
  * The alarm list on the phone, against an in-memory database and a fixed clock (Tuesday 22 Dec
- * 2026, 10:15): the banner, the empty state, the rows (name, time, repeat, switch, next ring) in
+ * 2026, 10:15): the line saying whether alarms ring here, the empty state, the rows (name, time, repeat, switch, next ring) in
  * the watch's order, the switch through the shared rule and the 12/24-hour display.
  */
 class ListScreenTest {
@@ -66,11 +66,12 @@ class ListScreenTest {
     )
 
     @Test
-    fun anEmptyListSaysSoAndThatThisBuildDoesNotRing() {
+    fun anEmptyListSaysSoAndItsTopSaysWhetherAlarmsRingHere() {
         compose.showPhone(graph)
         compose.waitForTag(Tags.EMPTY)
         compose.onNodeWithTag(Tags.EMPTY).assertIsDisplayed().assertTextEquals(Texts.EMPTY)
-        compose.onNodeWithTag(Tags.BANNER).assertIsDisplayed().assertTextEquals(Texts.BANNER)
+        compose.onNodeWithTag(Tags.STATUS_SUMMARY, useUnmergedTree = true).assertIsDisplayed().assertTextEquals(Texts.STATUS_ALL_GOOD)
+        compose.onNodeWithText("does not ring", substring = true).assertDoesNotExist()
         compose.onNodeWithTag(Tags.ADD).assertIsDisplayed()
         compose.savePicture("01-empty-list.png")
     }
@@ -81,7 +82,7 @@ class ListScreenTest {
         compose.showPhone(graph)
         compose.waitForTag(Tags.ROW + ids.first())
 
-        compose.onNodeWithTag(Tags.BANNER).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.STATUS_SUMMARY, useUnmergedTree = true).assertIsDisplayed()
         fun row(i: Int) = compose.inList(Tags.ROW + ids[i])
         row(0)
         compose.onNodeWithTag(Tags.ROW_NAME + ids[0], useUnmergedTree = true).assertTextEquals("STRETCH")
