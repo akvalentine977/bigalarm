@@ -64,9 +64,9 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
 - **Repository.** `github.com/akvalentine977/bigalarm`, default branch `main`. The project moved
   here on 17 Nov from a repository that no longer exists, and the history was rewritten on the way,
   so clones of the old one cannot pull.
-- **On the watch.** A release build of commit `89551f6`, signed with the owner's key, installed
-  on 23 Dec 2026. The date check (from `951e670`) is confirmed there by the owner; the list-row
-  layout it adds is not yet.
+- **On the watch.** A release build of commit `d830be7` (database version 3), signed with the
+  owner's key, installed on 26 Dec 2026 as an in-place update and tagged `watch-ok-2026-12-26`
+  after the owner's checks. On the phone: a release build of `175ab40`.
 - **Confirmed.** The tag `watch-ok-2026-11-18` marks commit `3e070df`. Alarms ring and open the
   ringing screen, both physical buttons snooze, editing an inactive alarm switches it on, and names
   are readable in yellow. The README's Status section is the full record.
@@ -107,6 +107,14 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
   no longer rings: it is consumed and reported missed, and the schedule moves on. Changes the
   shared ringing decisions, so both apps. Tested on the emulators only (unit and instrumented
   tests, and real time with the release builds and the emulator's clock moved forward).
+- **Not on any device, not committed: database version 4 and the sync core** (plan milestone 5,
+  part A, branch `m5-sync-core`). The sync tables, records, wire format, decisions, runner and
+  status in `:shared` (README, "Watch-phone sync"); both apps send every edit and every Dismiss
+  and Snooze through it, with no transport, so they behave as before. Transport decision by the
+  owner (26 Dec 2026): direct connection only, never Wear Data Layer items. The migration from
+  version 3 adds tables only and was tested on version-3 data on the Wear emulator, and by
+  release-to-release updates on both emulators (watch from `d830be7`, phone from `175ab40`).
+  The watch is at version 3 now; this is its first version-4 build: a fresh export first. Part B (the MessageClient link, its service, the capability, the screens) is not started.
 - **Open items.** None.
 - **Leftover.** The branch `claude/busy-clarke-x81amk` is unused. Deleting it is the owner's call.
 

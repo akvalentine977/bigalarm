@@ -1,6 +1,7 @@
 package com.akvalentine.bigalarm.phone.logic
 
 import com.akvalentine.bigalarm.alarm.AlarmActions
+import com.akvalentine.bigalarm.alarm.DefinitionWrites
 import com.akvalentine.bigalarm.alarm.RingEvents
 import com.akvalentine.bigalarm.alarm.SystemAlarms
 import com.akvalentine.bigalarm.alarm.WriteResult
@@ -73,7 +74,8 @@ class PhoneWrites(private val repository: AlarmRepository, private val actions: 
          * The phone's writes over [repository]. [system] is where the shared actions register
          * alarms with the system (the shared AlarmScheduler, see [PhoneAlarms]), and [rings] the
          * ringing decisions they tell about a switch-off, a delete or a change, so nothing
-         * obsolete keeps ringing (the shared RingCoordinator).
+         * obsolete keeps ringing (the shared RingCoordinator). [definitions] is where the
+         * definition writes go: the sync runner in the app, straight to [repository] in tests.
          */
         fun create(
             repository: AlarmRepository,
@@ -82,9 +84,10 @@ class PhoneWrites(private val repository: AlarmRepository, private val actions: 
             clock: () -> ZonedDateTime = ZonedDateTime::now,
             system: SystemAlarms,
             rings: RingEvents,
+            definitions: DefinitionWrites = DefinitionWrites.direct(repository),
         ): PhoneWrites = PhoneWrites(
             repository,
-            AlarmActions(repository, system, origin, newUuid, rings = rings, clock = clock),
+            AlarmActions(repository, system, origin, newUuid, rings = rings, writes = definitions, clock = clock),
         )
     }
 }

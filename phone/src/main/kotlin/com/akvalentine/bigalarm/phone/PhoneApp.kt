@@ -8,6 +8,7 @@ import com.akvalentine.bigalarm.alarm.SystemAlarms
 import com.akvalentine.bigalarm.data.AlarmDatabase
 import com.akvalentine.bigalarm.data.AlarmRepository
 import com.akvalentine.bigalarm.data.DeviceOrigin
+import com.akvalentine.bigalarm.data.RoomTransactions
 import com.akvalentine.bigalarm.phone.alarm.AndroidAlarmClock
 import com.akvalentine.bigalarm.phone.alarm.PhoneAlarmIntents
 import com.akvalentine.bigalarm.phone.alarm.PhoneNotifications
@@ -15,6 +16,7 @@ import com.akvalentine.bigalarm.phone.alarm.SystemChecks
 import com.akvalentine.bigalarm.phone.logic.PhoneAlarms
 import com.akvalentine.bigalarm.phone.logic.PhoneSettingsRules
 import com.akvalentine.bigalarm.phone.logic.PhoneWrites
+import com.akvalentine.bigalarm.phone.logic.SyncStore
 import com.akvalentine.bigalarm.phone.logic.SystemAlarmClock
 import com.akvalentine.bigalarm.phone.logic.SystemSnapshot
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +31,7 @@ import java.time.ZonedDateTime
  * The phone app's dependency graph, small enough to build by hand, as the watch's is.
  *
  * The database is the phone's own `alarms.db`, opened through the shared [AlarmDatabase.build], so
- * the phone and the watch have one schema (version 3). Scheduling and ringing are the shared rules
+ * the phone and the watch have one schema (version 4). Scheduling and ringing are the shared rules
  * wired as the watch wires them ([PhoneAlarms]: the shared AlarmScheduler, RingCoordinator and
  * AlarmActions on one lock), registering through the phone's own [AndroidAlarmClock]. [clock] is
  * the one clock of the writes, the scheduler, the ringing decisions and every "next ring" text.
@@ -56,12 +58,16 @@ class PhoneGraph(
         ringMillis = { PhoneSettingsRules.ringMillis(settings.autoSilenceMinutes.value) },
         clock = clock,
         log = { Log.i("RingCoordinator", it) },
+        store = SyncStore(this.database.alarmDao(), this.database.syncDao(), RoomTransactions(this.database)),
     )
 
     /** What the system answered for each alarm's registration in this process. */
     val ledger = alarms.ledger
     val scheduler = alarms.scheduler
     val coordinator = alarms.coordinator
+
+    /** The watch-phone sync (no transport yet: nothing is sent or received). */
+    val sync = alarms.sync!!
 
     /** Where the writes register alarms with the system: the shared scheduler. */
     val systemAlarms: SystemAlarms = alarms.systemAlarms
@@ -100,6 +106,7 @@ class PhoneApp : Application() {
     private fun reconcileOnStart() {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             runCatching { graph.scheduler.rescheduleAll() }.onFailure { Log.e(TAG, "Reconcile on start failed", it) }
+            runCatching { graph.sync.tick() }.onFailure { Log.e(TAG, "Sync housekeeping on start failed", it) }
         }
     }
 

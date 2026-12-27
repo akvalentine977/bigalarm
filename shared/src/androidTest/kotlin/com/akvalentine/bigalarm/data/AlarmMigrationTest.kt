@@ -305,14 +305,17 @@ class AlarmMigrationTest {
         } finally {
             newInstall.close()
         }
+        // Since schema version 4 a new install is at version 4: the path goes on through 3 to 4.
         seed(test, 2)
-        helper.runMigrationsAndValidate(test, 3, true, migration()).use { db ->
+        helper.runMigrationsAndValidate(test, 3, true, migration()).close()
+        helper.runMigrationsAndValidate(test, 4, true, AlarmDatabase.MIGRATION_3_4).use { db ->
             assertEquals("from version 2", expected, schema(db))
         }
         context.deleteDatabase(test)
         seed(test, 1)
         helper.runMigrationsAndValidate(test, 2, true, AlarmDatabase.MIGRATION_1_2).close()
-        helper.runMigrationsAndValidate(test, 3, true, migration()).use { db ->
+        helper.runMigrationsAndValidate(test, 3, true, migration()).close()
+        helper.runMigrationsAndValidate(test, 4, true, AlarmDatabase.MIGRATION_3_4).use { db ->
             assertEquals("from version 1", expected, schema(db))
         }
     }
@@ -339,7 +342,7 @@ class AlarmMigrationTest {
         val second = AlarmDatabase.build(context)
         try {
             assertEquals("same identities after closing and opening again", opened, identities(second))
-            assertEquals("schema version", 3, second.openHelper.readableDatabase.version)
+            assertEquals("schema version (through 3 to 4)", 4, second.openHelper.readableDatabase.version)
         } finally {
             second.close()
         }
@@ -351,7 +354,7 @@ class AlarmMigrationTest {
     fun aMigrationThatFailsPartWayLeavesVersion2AsItWas() {
         val (before, seq) = seed(test, 2)
         val failing = Room.databaseBuilder(context, AlarmDatabase::class.java, test)
-            .addMigrations(AlarmDatabase.MIGRATION_1_2, AlarmDatabase.migration2To3({ origin }, { throw IllegalStateException("no clock (injected)") }))
+            .addMigrations(AlarmDatabase.MIGRATION_1_2, AlarmDatabase.migration2To3({ origin }, { throw IllegalStateException("no clock (injected)") }), AlarmDatabase.MIGRATION_3_4)
             .build()
         try {
             failing.openHelper.writableDatabase
@@ -433,7 +436,7 @@ class AlarmMigrationTest {
     fun pendingSnoozesAreRegisteredAtTheirInstantAfterTheMigration() {
         seed(test, 2)
         helper.runMigrationsAndValidate(test, 3, true, migration()).close()
-        val db = Room.databaseBuilder(context, AlarmDatabase::class.java, test).build()
+        val db = Room.databaseBuilder(context, AlarmDatabase::class.java, test).addMigrations(AlarmDatabase.MIGRATION_3_4).build()
         try {
             val repository = AlarmRepository(db.alarmDao())
             val registered = mutableMapOf<Long, Pair<AttemptKey, Long>>()
@@ -466,7 +469,7 @@ class AlarmMigrationTest {
         // The migrated rows read back as the same alarms the app read before.
         seed(test, 2)
         helper.runMigrationsAndValidate(test, 3, true, migration()).close()
-        val db = Room.databaseBuilder(context, AlarmDatabase::class.java, test).build()
+        val db = Room.databaseBuilder(context, AlarmDatabase::class.java, test).addMigrations(AlarmDatabase.MIGRATION_3_4).build()
         try {
             val read = runBlocking { db.alarmDao().getAll() }.associateBy { it.id }
             for (row in rows) {

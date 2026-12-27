@@ -228,6 +228,24 @@ class FakeAlarmDao : AlarmDao {
     override suspend fun deleteWithTombstone(id: Long, deletedAt: Long, origin: String) =
         transaction { super.deleteWithTombstone(id, deletedAt, origin) }
 
+    /** What `SyncDao.putTombstone` does here: writes [tombstone] over any of its uuid. */
+    fun replaceTombstone(tombstone: DeletedAlarmEntity) {
+        record("putTombstone ${tombstone.uuid}")
+        deleted.value = deleted.value + (tombstone.uuid to tombstone)
+    }
+
+    /** Everything stored, for a test's own transaction (`MemoryTransactions`) to put back. */
+    fun snapshot(): List<Any> = listOf(rows.value, deleted.value, attempts.value, registrationRows.value, nextId)
+
+    @Suppress("UNCHECKED_CAST")
+    fun restore(snapshot: List<Any>) {
+        rows.value = snapshot[0] as Map<Long, AlarmEntity>
+        deleted.value = snapshot[1] as Map<String, DeletedAlarmEntity>
+        attempts.value = snapshot[2] as Map<List<Any>, RingAttemptEntity>
+        registrationRows.value = snapshot[3] as Map<String, RingRegistrationEntity>
+        nextId = snapshot[4] as Long
+    }
+
     private suspend fun <R> transaction(block: suspend () -> R): R {
         check(openTransaction == null) { "transactions do not nest here" }
         val rowsBefore = rows.value

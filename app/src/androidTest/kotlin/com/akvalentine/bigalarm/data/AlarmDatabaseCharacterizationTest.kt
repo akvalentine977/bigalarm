@@ -57,11 +57,12 @@ class AlarmDatabaseCharacterizationTest {
         // columns and the deleted_alarms table, and (items 3 to 5, part B) the bookkeeping of rings:
         // four columns and the ring_attempts and ring_registrations tables. So the version, the
         // identity hash and the column list change. The installed app's version 2 is kept in
-        // shared/schemas/.../2.json, and shared's AlarmMigrationTest migrates it.
-        assertEquals("schema version", 3, sqlite.version)
+        // shared/schemas/.../2.json, and shared's AlarmMigrationTest migrates it. Version 4 (plan
+        // milestone 5) adds the sync tables and leaves the alarms table as version 3 had it.
+        assertEquals("schema version", 4, sqlite.version)
         sqlite.query("SELECT identity_hash FROM room_master_table WHERE id = 42").use { c ->
             assertTrue("room_master_table has the row", c.moveToFirst())
-            assertEquals("identity hash", "0e21f7b9f0b576edd9e90081a1600138", c.getString(0))
+            assertEquals("identity hash", "9d2293876b1cb81d2c36c8d8bd026649", c.getString(0))
         }
         val columns = mutableListOf<String>()
         sqlite.query("PRAGMA table_info(`alarms`)").use { c ->

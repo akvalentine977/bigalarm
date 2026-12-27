@@ -151,10 +151,10 @@ only in the colour request for the notification buttons and in wording.
 A release build of commit `951e670` was installed over that one on 23 Dec 2026 as an in-place
 update signed with the same key, and the owner confirmed its date check on the watch that day.
 
-The build on the watch now is a release build of commit `89551f6`, installed later on 23 Dec 2026
-the same way. It adds the list-row layout (the name on its own line, the switch below). The
-watch's ten registered alarm times were the same before and after the update. The new layout has
-not yet been confirmed by the owner on the watch.
+A release build of commit `89551f6` followed later on 23 Dec 2026 the same way. It added the
+list-row layout (the name on its own line, the switch below). Later builds went on the same way:
+`96c21f0` (23 Dec), `44afb41` (25 Dec, database version 3) and `d830be7` (26 Dec), which is the
+build on the watch now; the owner confirmed each on the watch (tags `watch-ok-...`).
 
 See also the development-machine issue near the end of this file.
 
@@ -424,10 +424,9 @@ Limits:
   to the ringing screen.
 - Measured on the emulator only. Not verified anywhere: loudness and vibration on a real phone,
   the Pixel's own lock screen and battery behaviour, Android 14 to 16.
-- No sync: the phone's alarms and the watch's are separate lists on separate devices. No export
-  or import, no voice control on the phone.
-
-Planned, not built: milestone 5 syncs phone and watch.
+- No sync yet: the phone's alarms and the watch's are separate lists on separate devices (the
+  sync core exists, the link does not; see "Watch-phone sync" below). No export or import, no
+  voice control on the phone.
 
 ## Alarm identity
 
@@ -514,6 +513,63 @@ service and the ring continues for the rest of its time, or, if that has passed,
 missed; a ring that was decided but never started is played then. Every start of the process, a
 reboot, an app update, a clock or time-zone change and opening the app reconcile the
 registrations with the database.
+
+## Watch-phone sync (milestone 5, part A: the core, no link yet)
+
+**Emulators and JVM tests only, database version 4, not on the watch or any phone. Nothing is
+sent or received yet: both apps behave as before.**
+
+The aim is one set of alarms on two devices: an edit on either appears on the other, Dismiss or
+Snooze on one silences both, and the app never says "synced" when it does not know. The owner's
+decision (26 Dec 2026): **direct connection only.** Alarm names and times are never stored as Wear
+Data Layer items (those are relayed through Google's servers); records will travel only to a
+directly connected peer, and each device's own database is the durable store. The two devices are
+apart for hours at a time; each keeps ringing on its own and takes edits, Dismiss and Snooze while
+apart, and they agree again when they meet, whatever the order of delivery, with lost and repeated
+messages.
+
+What part A adds, all in `:shared`:
+
+- **Storage (schema version 4, `data/SyncEntities.kt`).** The alarms, tombstones and ring tables
+  of version 3 are reused as they are: an alarm's `revision` and `origin` and a tombstone's are the
+  version the sync compares. New tables: `sync_state` (the logical counter, the peer's identity, a
+  newcomer waiting for confirmation, the inventory being received), `sync_outbox` (what the peer
+  has not yet acknowledged), `sync_actions` (Dismiss and Snooze, by event id, with whether each
+  was applied, is waiting for its definition, or is obsolete), `sync_peer_views` (what the peer
+  last said it holds of each alarm and how it scheduled it) and `sync_staged` (the peer's alarms
+  held aside during a first meeting). The migration from 3 adds these tables and nothing else;
+  its counter starts at the highest revision stored.
+- **Records and the wire format (`core/SyncRecords.kt`, `core/SyncCodec.kt`).** A definition (the
+  whole alarm, or a tombstone), an action (Dismiss or Snooze with the absolute snooze-until time,
+  the ring's key, an event id that never changes, and the revision it was taken under), a receipt
+  (what the receiver now holds and how it scheduled it, or that it could not), and a hello (an
+  inventory of every uuid with its version). UTF-8 JSON read with the export file's strict reader:
+  every member present, nothing unknown, every number range-checked, or the whole message is
+  refused. One record per message, at most 96,000 bytes (under the Wear OS message limit of about
+  100 KB); an inventory is split into parts of at most 400 alarms. Logs show ids, never names.
+- **The decisions (`core/SyncEngine.kt`)**, a pure function like the ringing decisions: versions
+  compare by (counter, origin), never by clock; a delete wins and stays; what is received is kept
+  with its own version and never sent on as a new edit; a repeated record is acknowledged again
+  and never applied again; an action applies only to the version it was taken under (it waits if
+  that version has not arrived, and is obsolete once a newer one has); a Dismiss closes the whole
+  occurrence, snoozes included; competing snoozes have a fixed winner; a snooze already over does
+  not start a ring; a first meeting takes the union of both lists and arms nothing until it has
+  all of it; another device in the peer's place stops sync until the user confirms it.
+- **The runner (`alarm/SyncRunner.kt`).** Every edit both apps make, and every Dismiss and Snooze,
+  goes through it; it writes the change, its revision, the outbox and the action log in one
+  transaction with the decision itself (a received Dismiss ends the local ring through the
+  ringing coordinator, in the same transaction). The transport is an interface
+  (`SyncTransport`); the apps use `SyncTransport.NoPeer` for now.
+- **Status (`core/SyncStatus.kt`).** "Only on this device", "waiting for the other device", "on
+  both devices (as of the last contact)", or "the other device could not schedule it: reason". On
+  both is shown only when the peer's receipt names this exact version and reports its own
+  scheduling of it; sending never counts. Model only: no screen shows it yet.
+
+With no peer (now): each change only gets its revision; nothing is queued (the first meeting's
+inventory carries everything); each Dismiss and Snooze is logged and forgotten two days later.
+
+Not built (part B): the transport over the Wear OS MessageClient to a directly connected node, the
+listener service, the capability that finds the other app, and any screen for sync.
 
 ## The ringing screen opening by itself
 

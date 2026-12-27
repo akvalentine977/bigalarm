@@ -37,6 +37,11 @@ object RingReducer {
             }
             is RingEvent.Edited -> b.withdraw(event.uuid) { it.generation < event.newGeneration }
             is RingEvent.ServiceRestarted -> b.restarted()
+            is RingEvent.RemoteDismiss -> b.remoteDismiss(event.root, event.occurrence)
+            is RingEvent.RemoteSnooze -> b.remoteSnooze(event.key, event.until, event.occurrence)
+            // A newer version from the other device: every attempt of the alarm is of the old one,
+            // whatever its generation number (a concurrent edit may have given the same number).
+            is RingEvent.Replaced -> b.withdraw(event.uuid) { true }
         }
         return b.build()
     }
@@ -142,6 +147,68 @@ object RingReducer {
             effects += RingEffect.PersistSnooze(child.key, child.dueAt)
             effects += RingEffect.Register(child.key, child.dueAt)
             outcome = RingOutcome.Snoozed
+        }
+
+        /**
+         * The other device dismissed the occurrence [root]: as a local Dismiss, its ring wherever it
+         * is and its pending snooze end; and if it has not rung here yet it never will, when [root]
+         * is an occurrence of this generation's schedule ([occurrence]) and not further ahead than
+         * the late window (a clock a little ahead; never a day or more). Another generation, or an
+         * occurrence already consumed here (yesterday's, say), is left alone.
+         */
+        fun remoteDismiss(root: OccurrenceKey, occurrence: Boolean) {
+            val def = definitions[root.alarmUuid]
+            if (def == null || def.generation != root.generation) {
+                outcome = RingOutcome.Ignored
+                return
+            }
+            dismiss(AttemptKey(root, 0))
+            if (consumeRemote(root, occurrence)) outcome = RingOutcome.Dismissed
+        }
+
+        /**
+         * The other device snoozed the attempt [key] until [until], and that snooze won: every
+         * attempt of the occurrence up to it ends here (output stopped as by a local Snooze), the
+         * occurrence is consumed if it has not rung here, and the next round is the pending snooze
+         * at exactly [until], unless [until] has already passed: a snooze due in the past starts no
+         * ring. Nothing happens when this device is already further along the same occurrence
+         * (a later round ringing or pending) or the generation is another.
+         */
+        fun remoteSnooze(key: AttemptKey, until: Long, occurrence: Boolean) {
+            val def = definitions[key.alarmUuid]
+            val root = key.root
+            if (def == null || def.generation != key.generation ||
+                attempts.any { it.key.root == root && it.key.round > key.round } ||
+                def.snooze?.let { it.key.root == root && it.key.round > key.round + 1 } == true
+            ) {
+                outcome = RingOutcome.Ignored
+                return
+            }
+            for (k in attempts.filter { it.key.root == root && it.key.round <= key.round }.map { it.key }) close(k, RingOutcome.Snoozed)
+            consumeRemote(root, occurrence)
+            val current = definitions.getValue(key.alarmUuid)
+            val pending = current.snooze
+            val child = AttemptKey(root, key.round + 1)
+            if (until > now) {
+                definitions[key.alarmUuid] = current.copy(snooze = PendingSnooze(child, until))
+                effects += RingEffect.PersistSnooze(child, until)
+                effects += RingEffect.Register(child, until)
+            } else if (pending != null && pending.key.root == root) {
+                definitions[key.alarmUuid] = current.copy(snooze = null)
+                effects += RingEffect.ClearSnooze(key.alarmUuid)
+                effects += RingEffect.Cancel(pending.key)
+            }
+            outcome = RingOutcome.Snoozed
+        }
+
+        /** Consumes the occurrence [root] on the other device's word, within the limits [remoteDismiss] names. */
+        private fun consumeRemote(root: OccurrenceKey, occurrence: Boolean): Boolean {
+            val def = definitions.getValue(root.alarmUuid)
+            if (!occurrence || root.nominalAt > now + policy.lateWindowMillis) return false
+            if (def.consumedThrough != null && root.nominalAt <= def.consumedThrough) return false
+            definitions[root.alarmUuid] = def.copy(consumedThrough = root.nominalAt)
+            effects += RingEffect.PersistConsumed(AttemptKey(root, 0))
+            return true
         }
 
         /** The active attempt [key] has rung its time: it stops and is reported missed. Never a dismiss. */
@@ -302,6 +369,19 @@ sealed interface RingEvent {
 
     /** The ringing service started in a process that holds no output: resume or expire what was persisted. */
     data class ServiceRestarted(override val now: Long) : RingEvent
+
+    /**
+     * The other device dismissed the occurrence [root] (plan milestone 5, "Action merge").
+     * [occurrence] is true when [root]'s instant is an occurrence of the alarm's schedule here
+     * (worked out by the coordinator, which knows the zone); only then may it be consumed.
+     */
+    data class RemoteDismiss(val root: OccurrenceKey, val occurrence: Boolean, override val now: Long) : RingEvent
+
+    /** The other device snoozed the attempt [key] until the absolute instant [until]; this snooze won. */
+    data class RemoteSnooze(val key: AttemptKey, val until: Long, val occurrence: Boolean, override val now: Long) : RingEvent
+
+    /** The other device's newer version of the definition [uuid] replaced this one's: every attempt of it is superseded. */
+    data class Replaced(val uuid: String, override val now: Long) : RingEvent
 }
 
 sealed interface RingEffect {

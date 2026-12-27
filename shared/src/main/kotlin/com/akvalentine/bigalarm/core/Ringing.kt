@@ -178,6 +178,18 @@ object RingPlan {
         return if (at <= soon) AttemptKey(def.root(at), 0) else null
     }
 
+    /**
+     * True when [nominalAt] (epoch millis) is an instant [alarm]'s schedule rings at in [zone]:
+     * the regular schedule's next instant after one millisecond before it is exactly it. The
+     * switch and any snooze are left out: only the instant is checked. Used before an occurrence
+     * named by the other device is consumed here.
+     */
+    fun isOccurrence(alarm: Alarm, nominalAt: Long, zone: java.time.ZoneId): Boolean {
+        val regular = alarm.copy(snoozedUntil = null, enabled = true)
+        val next = Schedule.nextTrigger(regular, Instant.ofEpochMilli(nominalAt - 1).atZone(zone)) ?: return false
+        return next.toInstant().toEpochMilli() == nominalAt
+    }
+
     /** AlarmManager may deliver a moment early; a released registration counts as due that much ahead. */
     private const val LEGACY_EARLY_MILLIS = 60_000L
 }

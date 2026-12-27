@@ -24,12 +24,17 @@ import java.time.ZonedDateTime
  * alarm is registered for.
  */
 @Database(
-    entities = [AlarmEntity::class, DeletedAlarmEntity::class, RingAttemptEntity::class, RingRegistrationEntity::class],
-    version = 3,
+    entities = [
+        AlarmEntity::class, DeletedAlarmEntity::class, RingAttemptEntity::class, RingRegistrationEntity::class,
+        SyncStateEntity::class, SyncOutboxEntity::class, SyncActionEntity::class, SyncPeerViewEntity::class, SyncStagedEntity::class,
+    ],
+    version = 4,
     exportSchema = true,
 )
 abstract class AlarmDatabase : RoomDatabase() {
     abstract fun alarmDao(): AlarmDao
+
+    abstract fun syncDao(): SyncDao
 
     companion object {
         const val NAME = "alarms.db"
@@ -141,12 +146,63 @@ abstract class AlarmDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 4 adds the tables of the watch-phone sync (plan milestone 5; see
+         * `SyncEntities.kt`) and nothing else. Every table of version 3 and every row and value in
+         * it, the id sequence included, is left exactly as it was: no column is added or changed,
+         * so each alarm keeps its uuid, generation, origin and revision (from version 4 on a
+         * revision is the logical counter's value; the revisions already stored stay valid ones,
+         * each with its origin). The one state row starts the counter at the highest revision of
+         * any alarm or tombstone, so every change made from now on is ordered after every one
+         * before it, with no peer yet. The other sync tables start empty: nothing is queued for a
+         * peer that has never existed (the first meeting sends the inventory).
+         *
+         * Only SQL, no file, clock or other service: nothing but the database itself can make it
+         * fail, and Room runs it inside the transaction that opens the database, so a failure
+         * leaves version 3 untouched. The statements are those Room itself uses for version 4
+         * (`schemas/.../4.json`), so a migrated database is the same as a new one.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_state` (`id` INTEGER NOT NULL, `counter` INTEGER NOT NULL, `peerOrigin` TEXT, " +
+                        "`peerBootstrapped` INTEGER NOT NULL, `peerCandidate` TEXT, `inventoryId` TEXT, `inventoryParts` INTEGER NOT NULL, " +
+                        "`inventorySeen` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_outbox` (`entryKey` TEXT NOT NULL, `alarmUuid` TEXT, `eventId` TEXT, `counter` INTEGER, " +
+                        "`origin` TEXT, `gone` INTEGER NOT NULL, PRIMARY KEY(`entryKey`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_actions` (`eventId` TEXT NOT NULL, `stampCounter` INTEGER NOT NULL, `stampOrigin` TEXT NOT NULL, " +
+                        "`kind` INTEGER NOT NULL, `alarmUuid` TEXT NOT NULL, `generation` INTEGER NOT NULL, `nominalAt` INTEGER NOT NULL, " +
+                        "`round` INTEGER NOT NULL, `definitionCounter` INTEGER NOT NULL, `definitionOrigin` TEXT NOT NULL, `snoozeUntil` INTEGER, " +
+                        "`state` INTEGER NOT NULL, `loggedAt` INTEGER NOT NULL, PRIMARY KEY(`eventId`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_actions_alarmUuid` ON `sync_actions` (`alarmUuid`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_peer_views` (`alarmUuid` TEXT NOT NULL, `counter` INTEGER NOT NULL, `origin` TEXT NOT NULL, " +
+                        "`gone` INTEGER NOT NULL, `scheduleState` INTEGER, `nextAt` INTEGER, `reason` TEXT, `asOf` INTEGER NOT NULL, " +
+                        "`inventoryId` TEXT, PRIMARY KEY(`alarmUuid`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_staged` (`alarmUuid` TEXT NOT NULL, `expectedCounter` INTEGER, `expectedOrigin` TEXT, " +
+                        "`expectedGone` INTEGER NOT NULL, `record` TEXT, PRIMARY KEY(`alarmUuid`))",
+                )
+                db.execSQL(
+                    "INSERT INTO `sync_state` (`id`, `counter`, `peerOrigin`, `peerBootstrapped`, `peerCandidate`, `inventoryId`, " +
+                        "`inventoryParts`, `inventorySeen`) SELECT 0, COALESCE(MAX(m), 0), NULL, 0, NULL, NULL, 0, 0 FROM " +
+                        "(SELECT MAX(`revision`) AS m FROM `alarms` UNION ALL SELECT MAX(`revision`) AS m FROM `deleted_alarms`)",
+                )
+            }
+        }
+
         fun build(context: Context): AlarmDatabase = build(context, DeviceOrigin.of(context))
 
         /** The app's database, its origin id recorded on the rows a migration gives an identity. */
         fun build(context: Context, origin: DeviceOrigin): AlarmDatabase =
             Room.databaseBuilder(context.applicationContext, AlarmDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, migration2To3(origin::id, ZonedDateTime::now))
+                .addMigrations(MIGRATION_1_2, migration2To3(origin::id, ZonedDateTime::now), MIGRATION_3_4)
                 .build()
     }
 }

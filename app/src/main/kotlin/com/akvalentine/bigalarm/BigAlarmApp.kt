@@ -9,12 +9,15 @@ import com.akvalentine.bigalarm.alarm.AlarmActions
 import com.akvalentine.bigalarm.alarm.AlarmManagerExactAlarms
 import com.akvalentine.bigalarm.alarm.AlarmScheduler
 import com.akvalentine.bigalarm.alarm.RingCoordinator
+import com.akvalentine.bigalarm.alarm.SyncRunner
+import com.akvalentine.bigalarm.alarm.SyncTransport
 import com.akvalentine.bigalarm.alarm.WatchAlarmIntents
 import com.akvalentine.bigalarm.core.RingPolicy
 import com.akvalentine.bigalarm.data.AlarmBackupFile
 import com.akvalentine.bigalarm.data.AlarmDatabase
 import com.akvalentine.bigalarm.data.AlarmRepository
 import com.akvalentine.bigalarm.data.DeviceOrigin
+import com.akvalentine.bigalarm.data.RoomTransactions
 import com.akvalentine.bigalarm.data.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,13 +44,33 @@ class AppGraph(context: Context) {
         lateWindowMillis = ::ringMillis,
         lock = decisions,
     )
+    /** One transaction for a decision's writes: a ring's and what the sync records of it, or an edit and its revision. */
+    private val transactions = RoomTransactions(database)
     val coordinator = RingCoordinator(
         repository,
         scheduler,
         policy = { RingPolicy(timeoutMillis = ringMillis()) },
         log = { Log.i("RingCoordinator", it) },
+        transactions = transactions,
     )
-    val actions = AlarmActions(repository, scheduler, origin::id, rings = coordinator)
+
+    /**
+     * The watch-phone sync (plan milestone 5). Every edit and every Dismiss and Snooze made here
+     * goes through it and is recorded with its revision. There is no transport yet
+     * ([SyncTransport.NoPeer]): nothing is sent or received, and the watch rings and lists
+     * exactly as it did.
+     */
+    val sync = SyncRunner(
+        database.alarmDao(),
+        database.syncDao(),
+        transactions,
+        scheduler,
+        coordinator,
+        self = origin::id,
+        transport = SyncTransport.NoPeer,
+        log = { Log.i("SyncRunner", it) },
+    )
+    val actions = AlarmActions(repository, scheduler, origin::id, rings = coordinator, writes = sync)
     /** The export file, in the app's own external files directory (looked up when used). */
     val backupFile = AlarmBackupFile { context.getExternalFilesDir(null) }
 }
@@ -75,6 +98,7 @@ class BigAlarmApp : Application() {
         val graph = graph
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             runCatching { graph.scheduler.rescheduleAll() }.onFailure { Log.e(TAG, "Reconcile on start failed", it) }
+            runCatching { graph.sync.tick() }.onFailure { Log.e(TAG, "Sync housekeeping on start failed", it) }
         }
     }
 

@@ -9,7 +9,9 @@ import com.akvalentine.bigalarm.core.RingPlan
 import com.akvalentine.bigalarm.core.RingPolicy
 import com.akvalentine.bigalarm.core.RingReducer
 import com.akvalentine.bigalarm.core.RingStep
+import com.akvalentine.bigalarm.core.OccurrenceKey
 import com.akvalentine.bigalarm.data.AlarmRepository
+import com.akvalentine.bigalarm.data.Transactions
 import kotlinx.coroutines.sync.withLock
 import java.time.ZonedDateTime
 
@@ -41,10 +43,24 @@ class RingCoordinator(
     private val clock: () -> ZonedDateTime = ZonedDateTime::now,
     /** Where each decision is logged (the app's log; ids and times only, never names). */
     private val log: (String) -> Unit = {},
+    /**
+     * The transaction a decision's writes are made in, with what the sync records of it
+     * ([attachActionLog]); Room's in the apps. Without sync, [RingEffect]s are already written in
+     * one transaction of their own ([AlarmRepository.applyRing]).
+     */
+    private val transactions: Transactions = Transactions.None,
 ) : RingEvents {
 
     @Volatile
     private var output: RingOutput? = null
+
+    @Volatile
+    private var actionLog: RingActionLog = RingActionLog.None
+
+    /** The sync attaches itself here to record each local Dismiss and Snooze in the decision's own transaction. */
+    fun attachActionLog(log: RingActionLog) {
+        actionLog = log
+    }
 
     /** The ringing service attaches itself while it runs; output effects of decisions made meanwhile go to it. */
     fun attach(sink: RingOutput) {
@@ -57,11 +73,44 @@ class RingCoordinator(
 
     /** Makes the decision for the event [of] builds from the injected clock's now (epoch millis). */
     suspend fun dispatch(of: (now: Long) -> RingEvent): RingStep = scheduler.lock.withLock {
+        val decided = transactions.run { decideLocked(of) }
+        decided.afterCommit?.invoke()
+        finishLocked(decided)
+        decided.step
+    }
+
+    /** A decision made and written, not yet reconciled or carried out. */
+    class Decided(val event: RingEvent, val step: RingStep, val afterCommit: (suspend () -> Unit)?)
+
+    /**
+     * For a caller that holds [AlarmScheduler.lock] and runs a transaction: decides the event and
+     * writes its persistent effects, and what the sync records of it, inside that transaction.
+     * [finishLocked] carries it out once the transaction has committed.
+     */
+    suspend fun decideLocked(of: (now: Long) -> RingEvent): Decided {
         val event = of(clock().toInstant().toEpochMilli())
         // The reducer's late window is the scheduler's own, so a registration the reconcile keeps is
         // one this rings when it is delivered, and one it has moved on from is reported missed.
         val step = RingReducer.reduce(repository.ringState(), event, policy().copy(lateWindowMillis = scheduler.lateWindowMillis()))
         repository.applyRing(step.effects)
+        val after = actionLog.recorded(event, step)
+        return Decided(event, step, after)
+    }
+
+    /**
+     * True when [root]'s instant is an occurrence of its alarm's schedule (its current settings,
+     * in this device's zone now): only such an instant may be consumed by the other device's
+     * Dismiss or Snooze, so a wrong or hostile instant can never swallow a real ring.
+     */
+    suspend fun isOccurrence(root: OccurrenceKey): Boolean {
+        val alarm = repository.ringDefinitions().firstOrNull { it.uuid == root.alarmUuid && it.generation == root.generation }?.alarm ?: return false
+        return RingPlan.isOccurrence(alarm, root.nominalAt, clock().zone)
+    }
+
+    /** Reconciles the registrations and hands the output effects of [decided] to the ringing service. */
+    suspend fun finishLocked(decided: Decided) {
+        val event = decided.event
+        val step = decided.step
         scheduler.reconcile()
         val outputEffects = step.effects.filterNot { it.persistent }
         log("$event -> ${step.outcome}, ${outputEffects.size} output effects")
@@ -73,7 +122,6 @@ class RingCoordinator(
                 log("No ringing service attached for $event")
             }
         }
-        step
     }
 
     override suspend fun notify(event: (now: Long) -> RingEvent) {
@@ -104,6 +152,19 @@ class RingCoordinator(
         is RingEffect.PostMissed -> effect.key
         is RingEffect.Publish -> effect.active
         else -> null
+    }
+}
+
+/**
+ * Where the sync records a ringing decision the user made here (a Dismiss or a Snooze that acted),
+ * called inside the decision's own transaction; returns what to do once it has committed (send it
+ * to the other device), or null.
+ */
+fun interface RingActionLog {
+    suspend fun recorded(event: RingEvent, step: RingStep): (suspend () -> Unit)?
+
+    companion object {
+        val None = RingActionLog { _, _ -> null }
     }
 }
 

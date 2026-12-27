@@ -1,10 +1,19 @@
 package com.akvalentine.bigalarm.phone.logic
 
 import com.akvalentine.bigalarm.alarm.AlarmScheduler
+import com.akvalentine.bigalarm.alarm.DefinitionWrites
 import com.akvalentine.bigalarm.alarm.RingCoordinator
+import com.akvalentine.bigalarm.alarm.ScheduleReporter
+import com.akvalentine.bigalarm.alarm.SyncRunner
+import com.akvalentine.bigalarm.alarm.SyncTransport
 import com.akvalentine.bigalarm.alarm.SystemAlarms
+import com.akvalentine.bigalarm.core.DefinitionRecord
 import com.akvalentine.bigalarm.core.RingPolicy
+import com.akvalentine.bigalarm.core.ScheduleReport
+import com.akvalentine.bigalarm.data.AlarmDao
 import com.akvalentine.bigalarm.data.AlarmRepository
+import com.akvalentine.bigalarm.data.SyncDao
+import com.akvalentine.bigalarm.data.Transactions
 import kotlinx.coroutines.sync.Mutex
 import java.time.ZonedDateTime
 import java.util.UUID
@@ -25,6 +34,12 @@ class PhoneAlarms(
     clock: () -> ZonedDateTime = ZonedDateTime::now,
     newUuid: () -> String = { UUID.randomUUID().toString() },
     log: (String) -> Unit = {},
+    /**
+     * The phone's database, for the watch-phone sync (plan milestone 5): its alarm and sync tables
+     * and its transactions. Without them (the JVM tests of the write and scheduling rules) the
+     * writes go straight to [repository], as before sync.
+     */
+    store: SyncStore? = null,
 ) {
     /** Serialises every write's reschedule, every ringing decision and every reconcile. */
     private val decisions = Mutex()
@@ -37,9 +52,52 @@ class PhoneAlarms(
         policy = { RingPolicy(timeoutMillis = ringMillis()) },
         clock = clock,
         log = log,
+        transactions = store?.transactions ?: Transactions.None,
     )
+
+    /**
+     * The watch-phone sync, wired as on the watch: every edit, Dismiss and Snooze made here goes
+     * through it. No transport yet ([SyncTransport.NoPeer]): nothing is sent or received. What
+     * this phone reports about its own scheduling of an alarm is what the system answered ([ledger]):
+     * a refused registration is reported as such, never as scheduled.
+     */
+    val sync: SyncRunner? = store?.let {
+        SyncRunner(
+            it.alarms,
+            it.sync,
+            it.transactions,
+            scheduler,
+            coordinator,
+            self = origin,
+            transport = SyncTransport.NoPeer,
+            schedules = PhoneScheduleReports(ledger, ScheduleReporter.fromRegistrations(repository)),
+            clock = clock,
+            log = log,
+        )
+    }
 
     /** Where the writes register alarms: the shared scheduler. */
     val systemAlarms: SystemAlarms = scheduler
-    val writes: PhoneWrites = PhoneWrites.create(repository, origin, newUuid, clock, system = scheduler, rings = coordinator)
+    val writes: PhoneWrites = PhoneWrites.create(
+        repository, origin, newUuid, clock, system = scheduler, rings = coordinator,
+        definitions = sync ?: DefinitionWrites.direct(repository),
+    )
+}
+
+/** The phone's database as the sync needs it: its alarm and sync tables and its transactions. */
+class SyncStore(val alarms: AlarmDao, val sync: SyncDao, val transactions: Transactions)
+
+/**
+ * This phone's own scheduling of an alarm as it tells the watch: refused by the system (exact
+ * alarms not allowed) when the last registration call for it was refused, otherwise what the
+ * shared scheduler recorded.
+ */
+class PhoneScheduleReports(private val ledger: ExactLedger, private val recorded: ScheduleReporter) : ScheduleReporter {
+    override suspend fun report(record: DefinitionRecord): ScheduleReport {
+        val last = ledger.records.value[record.uuid]
+        if (!record.gone && record.alarm?.enabled == true && last?.outcome == ExactOutcome.REFUSED) {
+            return ScheduleReport(ScheduleReport.State.DENIED, reason = "exact alarms not allowed on the phone")
+        }
+        return recorded.report(record)
+    }
 }

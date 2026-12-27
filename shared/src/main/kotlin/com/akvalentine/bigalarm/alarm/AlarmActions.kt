@@ -53,6 +53,12 @@ class AlarmActions(
     private val origin: () -> String,
     private val newUuid: () -> String = { UUID.randomUUID().toString() },
     private val rings: RingEvents = RingEvents.None,
+    /**
+     * Where the user's definition writes go: straight to [repository] as before, or, in the apps
+     * since schema version 4, through the sync runner, which gives each its revision and records
+     * it for the other device in the same transaction.
+     */
+    private val writes: DefinitionWrites = DefinitionWrites.direct(repository),
     private val clock: () -> ZonedDateTime = ZonedDateTime::now,
 ) {
 
@@ -80,7 +86,7 @@ class AlarmActions(
         val pin = Schedule.pinnedDay(alarm, now)
         val identity = current?.identity?.takeIf { it.uuid.isNotEmpty() }?.changed(origin(), pin)
             ?: AlarmIdentity.first(newUuid(), origin(), pin)
-        val id = repository.store(alarm, identity)
+        val id = writes.store(alarm, identity)
         scheduler.rescheduleAll()
         if (current != null) rings.notify { RingEvent.Edited(identity.uuid, identity.generation, it) }
         return WriteResult.Saved(id)
@@ -93,7 +99,7 @@ class AlarmActions(
     suspend fun delete(id: Long) {
         val uuid = repository.getStored(id)?.identity?.uuid
         scheduler.cancel(id)
-        repository.delete(id, deletedAt = clock().toInstant().toEpochMilli(), origin = origin())
+        writes.delete(id, deletedAt = clock().toInstant().toEpochMilli(), origin = origin())
         if (!uuid.isNullOrEmpty()) rings.notify { RingEvent.Deleted(uuid, it) }
         scheduler.rescheduleAll()
     }
@@ -112,7 +118,7 @@ class AlarmActions(
             return WriteResult.PastDate
         }
         val pin = if (now != null && switched != null) Schedule.pinnedDay(switched, now) else null
-        repository.setEnabledByUser(id, enabled, origin(), pin)
+        writes.setEnabledByUser(id, enabled, origin(), pin)
         scheduler.rescheduleAll()
         repository.getStored(id)?.identity?.takeIf { it.uuid.isNotEmpty() }?.let { identity ->
             rings.notify { now ->
@@ -146,7 +152,7 @@ class AlarmActions(
         )
         try {
             for ((alarm, uuid) in plan.toAdd.zip(plan.uuids)) {
-                repository.store(alarm, AlarmIdentity.first(uuid ?: newUuid(), origin(), Schedule.pinnedDay(alarm, now)))
+                writes.store(alarm, AlarmIdentity.first(uuid ?: newUuid(), origin(), Schedule.pinnedDay(alarm, now)))
             }
         } finally {
             // Even if a write failed part-way, what was added is registered. Importing the same
