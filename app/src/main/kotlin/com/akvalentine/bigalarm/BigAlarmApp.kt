@@ -8,9 +8,10 @@ import android.util.Log
 import com.akvalentine.bigalarm.alarm.AlarmActions
 import com.akvalentine.bigalarm.alarm.AlarmManagerExactAlarms
 import com.akvalentine.bigalarm.alarm.AlarmScheduler
+import com.akvalentine.bigalarm.alarm.GmsWearApi
 import com.akvalentine.bigalarm.alarm.RingCoordinator
+import com.akvalentine.bigalarm.alarm.SyncLink
 import com.akvalentine.bigalarm.alarm.SyncRunner
-import com.akvalentine.bigalarm.alarm.SyncTransport
 import com.akvalentine.bigalarm.alarm.WatchAlarmIntents
 import com.akvalentine.bigalarm.core.RingPolicy
 import com.akvalentine.bigalarm.data.AlarmBackupFile
@@ -54,11 +55,17 @@ class AppGraph(context: Context) {
         transactions = transactions,
     )
 
+    /** Work of the link and the listener service that outlives the callback that started it. */
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** The direct link to the phone ([SyncLink]); its switch is [Settings.syncEnabled]. */
+    val link = SyncLink(GmsWearApi(context), settings.linkPrefs, background, log = { Log.i("SyncLink", it) })
+
     /**
      * The watch-phone sync (plan milestone 5). Every edit and every Dismiss and Snooze made here
-     * goes through it and is recorded with its revision. There is no transport yet
-     * ([SyncTransport.NoPeer]): nothing is sent or received, and the watch rings and lists
-     * exactly as it did.
+     * goes through it and is recorded with its revision. Its transport is [link], the direct link
+     * to the phone over the Wear OS MessageClient; with "Sync with the phone" off (the default)
+     * the link sends and takes nothing, and the watch rings and lists exactly as without sync.
      */
     val sync = SyncRunner(
         database.alarmDao(),
@@ -67,9 +74,11 @@ class AppGraph(context: Context) {
         scheduler,
         coordinator,
         self = origin::id,
-        transport = SyncTransport.NoPeer,
+        transport = link,
         log = { Log.i("SyncRunner", it) },
-    )
+        observer = { link.afterStep(it) },
+    ).also { link.attach(it) }
+
     val actions = AlarmActions(repository, scheduler, origin::id, rings = coordinator, writes = sync)
     /** The export file, in the app's own external files directory (looked up when used). */
     val backupFile = AlarmBackupFile { context.getExternalFilesDir(null) }
@@ -99,6 +108,8 @@ class BigAlarmApp : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             runCatching { graph.scheduler.rescheduleAll() }.onFailure { Log.e(TAG, "Reconcile on start failed", it) }
             runCatching { graph.sync.tick() }.onFailure { Log.e(TAG, "Sync housekeeping on start failed", it) }
+            // The capability as the switch says, and a first look for the phone (nothing when off).
+            graph.link.start()
         }
     }
 

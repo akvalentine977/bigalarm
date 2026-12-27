@@ -3,8 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Part B of the phone app (plan milestone 4): exact alarms, the ringing service, its
-         notifications and the lock-screen ringing screen. ManifestTest (androidTest) fails if a
-         permission, receiver or service is added to or missing from what is declared here. No
+         notifications and the lock-screen ringing screen; milestone 5, part B: the sync's listener
+         service. ManifestTest (androidTest) fails if a permission, receiver or service is added to or
+         missing from what is declared here. No
          SYSTEM_ALERT_WINDOW (the ringing screen opens through the full-screen notification only),
          no Do Not Disturb access, no SCHEDULE_EXACT_ALARM. -->
 
@@ -75,6 +76,30 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- The watch-phone sync (milestone 5, part B): Play services delivers the watch's messages
+             and the sync capability's changes here. Exported because Play services binds to it
+             from its own process; the library refuses every caller but Play services. Only the one
+             message path and the one capability are let through. Not direct-boot aware. -->
+        <service
+            android:name=".sync.SyncListenerService"
+            android:exported="true"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:path="/bigalarm/v1/sync"
+                    android:scheme="wear" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CAPABILITY_CHANGED" />
+                <data
+                    android:host="*"
+                    android:path="/bigalarm_sync_v1"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
 
         <!-- Room declares this for databases opened with multi-instance invalidation, which the
              shared AlarmDatabase.build does not use. -->

@@ -35,6 +35,7 @@ import androidx.wear.compose.material3.Stepper
 import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import com.akvalentine.bigalarm.appGraph
+import com.akvalentine.bigalarm.core.LinkState
 import com.akvalentine.bigalarm.data.Settings
 
 @Composable
@@ -45,9 +46,15 @@ fun SettingsScreen(
     onVoiceTest: () -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
+    onSyncDetails: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val settings = context.appGraph.settings
+    val graph = context.appGraph
+    val settings = graph.settings
+    val sync = rememberSyncView()
+    // A newcomer the owner answered "Not now" for: its buttons stay hidden until this screen is opened again.
+    var notNowFor by remember { mutableStateOf<String?>(null) }
+    val is24h = remember { android.text.format.DateFormat.is24HourFormat(context) }
     val scale by settings.textScale.collectAsState()
     val snooze by settings.snoozeMinutes.collectAsState()
     val silence by settings.autoSilenceMinutes.collectAsState()
@@ -199,6 +206,15 @@ fun SettingsScreen(
                     secondaryLabel = { Text("Add the ones missing from that file") },
                 )
             }
+            syncItems(
+                view = sync,
+                is24h = is24h,
+                notNow = sync.state.let { it is LinkState.NeedsConfirm && it.candidate == notNowFor },
+                onToggle = { on -> graph.link.turn(on) },
+                onConfirm = { candidate -> graph.link.confirm(candidate) },
+                onNotNow = { notNowFor = (sync.state as? LinkState.NeedsConfirm)?.candidate },
+                onDetails = onSyncDetails,
+            )
         }
     }
 }

@@ -51,10 +51,29 @@ fun testGraph(
     settingsName: String = "settings-test",
     alarmClock: SystemAlarmClock? = MemoryAlarmClock(),
     system: () -> SystemSnapshot = { SystemSnapshot.ALL_GRANTED },
+    /** Play services' Wearable side; null is the real one (on the emulator: no watch, no Wear OS app). */
+    wear: com.akvalentine.bigalarm.alarm.WearApi? = null,
 ): PhoneGraph {
     targetContext.deleteSharedPreferences(settingsName)
     val db = Room.inMemoryDatabaseBuilder(targetContext, AlarmDatabase::class.java).build()
-    return PhoneGraph(targetContext, clock, db, PhoneSettings(targetContext, settingsName), alarmClock, system)
+    return PhoneGraph(targetContext, clock, db, PhoneSettings(targetContext, settingsName), alarmClock, system, wear)
+}
+
+/** Play services' Wearable side in memory: [capable] nodes, and what was [sent] to them. */
+class FakeWearApi(@Volatile var capable: List<com.akvalentine.bigalarm.alarm.LinkNode> = emptyList()) : com.akvalentine.bigalarm.alarm.WearApi {
+    val sent = java.util.concurrent.CopyOnWriteArrayList<ByteArray>()
+    val advertised = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+
+    override fun services() = com.akvalentine.bigalarm.alarm.Services(com.akvalentine.bigalarm.core.ServicesState.OK, 252_635_000L)
+    override suspend fun capableNodes() = capable
+    override suspend fun connectedNodes() = capable
+    override suspend fun send(nodeId: String, path: String, data: ByteArray) {
+        if (capable.none { it.id == nodeId && it.nearby }) throw java.io.IOException("TARGET_NODE_NOT_CONNECTED")
+        sent += data
+    }
+    override suspend fun advertise(on: Boolean) {
+        advertised += on
+    }
 }
 
 /** The system's alarm clock kept in memory: registrations by key; [allowed] is canScheduleExactAlarms. */

@@ -77,6 +77,10 @@ dependencies {
     // the watch. Room and coroutines come with it (api dependencies).
     implementation(project(":shared"))
 
+    // The watch-phone link: the listener service that receives the watch's messages.
+    implementation(libs.play.services.wearable)
+    implementation(libs.androidx.fragment)
+
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 

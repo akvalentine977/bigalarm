@@ -10,6 +10,7 @@ import com.akvalentine.bigalarm.alarm.SystemAlarms
 import com.akvalentine.bigalarm.core.DefinitionRecord
 import com.akvalentine.bigalarm.core.RingPolicy
 import com.akvalentine.bigalarm.core.ScheduleReport
+import com.akvalentine.bigalarm.core.SyncStep
 import com.akvalentine.bigalarm.data.AlarmDao
 import com.akvalentine.bigalarm.data.AlarmRepository
 import com.akvalentine.bigalarm.data.SyncDao
@@ -40,6 +41,10 @@ class PhoneAlarms(
      * writes go straight to [repository], as before sync.
      */
     store: SyncStore? = null,
+    /** The sync's way out to the watch; none (part A's no-peer behaviour) unless given. */
+    transport: SyncTransport = SyncTransport.NoPeer,
+    /** Sees every sync step after it committed. */
+    observer: (SyncStep) -> Unit = {},
 ) {
     /** Serialises every write's reschedule, every ringing decision and every reconcile. */
     private val decisions = Mutex()
@@ -57,9 +62,11 @@ class PhoneAlarms(
 
     /**
      * The watch-phone sync, wired as on the watch: every edit, Dismiss and Snooze made here goes
-     * through it. No transport yet ([SyncTransport.NoPeer]): nothing is sent or received. What
-     * this phone reports about its own scheduling of an alarm is what the system answered ([ledger]):
-     * a refused registration is reported as such, never as scheduled.
+     * through it. Its transport is [transport] (the phone's direct link to the watch; no peer in
+     * the JVM tests), and [observer] sees every step after it committed (the link looks for the
+     * watch when a change waits). What this phone reports about its own scheduling of an alarm is
+     * what the system answered ([ledger]): a refused registration is reported as such, never as
+     * scheduled.
      */
     val sync: SyncRunner? = store?.let {
         SyncRunner(
@@ -69,10 +76,11 @@ class PhoneAlarms(
             scheduler,
             coordinator,
             self = origin,
-            transport = SyncTransport.NoPeer,
+            transport = transport,
             schedules = PhoneScheduleReports(ledger, ScheduleReporter.fromRegistrations(repository)),
             clock = clock,
             log = log,
+            observer = observer,
         )
     }
 

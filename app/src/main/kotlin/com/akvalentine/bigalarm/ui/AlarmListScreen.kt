@@ -64,6 +64,8 @@ fun AlarmListScreen(
     onSettings: () -> Unit,
     repository: AlarmRepository = LocalContext.current.appGraph.repository,
     actions: AlarmActions = LocalContext.current.appGraph.actions,
+    /** Each row's sync word (row id to word), empty while sync is off. */
+    syncWords: Map<Long, String> = rememberSyncWords(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -109,6 +111,7 @@ fun AlarmListScreen(
                     alarm = alarm,
                     is24h = is24h,
                     refused = refused,
+                    syncWord = syncWords[alarm.id],
                     onToggle = { enabled ->
                         scope.launch {
                             val result = actions.setEnabled(alarm.id, enabled)
@@ -133,14 +136,17 @@ fun AlarmListScreen(
 /** Test tags of the parts of a list row, so tests can measure where each one sits. */
 const val ROW_NAME_TAG = "alarm-row-name"
 const val ROW_SWITCH_TAG = "alarm-row-switch"
+const val ROW_SUBTITLE_TAG = "alarm-row-subtitle"
 
 /**
  * One alarm in the list. The name has the whole first line to itself, so a long name is not
  * squeezed by the switch; the second line holds the time and repeat text with the on/off switch at
- * its right. Tapping the switch toggles the alarm; tapping anywhere else opens it.
+ * its right, and, while sync is on, one short word of its sync status ([syncWord]) at the end of
+ * that line, never beside the name. Tapping the switch toggles the alarm; tapping anywhere else
+ * opens it.
  */
 @Composable
-private fun AlarmRow(alarm: Alarm, is24h: Boolean, refused: Boolean, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
+private fun AlarmRow(alarm: Alarm, is24h: Boolean, refused: Boolean, syncWord: String?, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
     val nameSize = NameText.listSize()
     val subtitle = buildString {
         append(Format.time(alarm.hour, alarm.minute, is24h))
@@ -148,6 +154,7 @@ private fun AlarmRow(alarm: Alarm, is24h: Boolean, refused: Boolean, onToggle: (
         append(Format.repeat(alarm.repeat))
         val snoozedUntil = alarm.snoozedUntil
         if (snoozedUntil != null && snoozedUntil > System.currentTimeMillis()) append(" · snoozed")
+        if (syncWord != null) append(" · ").append(syncWord)
     }
     Column(
         modifier = Modifier
@@ -177,7 +184,13 @@ private fun AlarmRow(alarm: Alarm, is24h: Boolean, refused: Boolean, onToggle: (
                         maxLines = 4,
                     )
                 } else {
-                    Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
+                    // One more line for the sync word, so at the largest text it is not cut off.
+                    Text(
+                        subtitle,
+                        modifier = Modifier.testTag(ROW_SUBTITLE_TAG),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (syncWord != null) 4 else 3,
+                    )
                 }
             }
             RowSwitch(checked = alarm.enabled, onCheckedChange = onToggle)

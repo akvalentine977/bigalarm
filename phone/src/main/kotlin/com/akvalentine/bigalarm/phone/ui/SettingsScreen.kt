@@ -41,7 +41,13 @@ import com.akvalentine.bigalarm.phone.logic.PhoneSettingsRules
  * the owner to confirm; nothing is added without that).
  */
 @Composable
-fun SettingsScreen(settings: PhoneSettings, onBack: () -> Unit, addToHome: () -> Boolean = { false }) {
+fun SettingsScreen(
+    settings: PhoneSettings,
+    onBack: () -> Unit,
+    addToHome: () -> Boolean = { false },
+    /** The sync's part ([SyncSection]), last on the screen. */
+    sync: @Composable () -> Unit = {},
+) {
     val scale by settings.textScale.collectAsState()
     val uppercase by settings.uppercaseNames.collectAsState()
     val snooze by settings.snoozeMinutes.collectAsState()
@@ -176,6 +182,8 @@ fun SettingsScreen(settings: PhoneSettings, onBack: () -> Unit, addToHome: () ->
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            sync()
         }
     }
 }

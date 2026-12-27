@@ -213,8 +213,9 @@ The repository has three modules:
   scheduling. It has no manifest entries and no permissions of its own.
 - `phone` is the phone app. It lists, adds, edits, duplicates and deletes alarms in its own
   database on the phone, through the same write path as the watch, and rings them on the phone
-  through the same scheduling and ringing rules (see "The phone app" below). It does not sync
-  with the watch.
+  through the same scheduling and ringing rules (see "The phone app" below). With "Sync with the
+  watch" on (off by default) it syncs with the watch over a direct connection only (see
+  "Watch-phone sync"; never tried between two real devices).
   Build it with `./gradlew :phone:assembleDebug`; the APK ends up at
   `phone/build/outputs/apk/debug/phone-debug.apk`.
 
@@ -514,10 +515,11 @@ missed; a ring that was decided but never started is played then. Every start of
 reboot, an app update, a clock or time-zone change and opening the app reconcile the
 registrations with the database.
 
-## Watch-phone sync (milestone 5, part A: the core, no link yet)
+## Watch-phone sync (milestone 5: the core, and the direct link)
 
-**Emulators and JVM tests only, database version 4, not on the watch or any phone. Nothing is
-sent or received yet: both apps behave as before.**
+**Emulators and JVM tests only, database version 4, not on the watch or any phone. Never tried
+between two real devices or two paired emulators. Sync is off until the owner turns it on in each
+app; while it is off both apps behave as before.**
 
 The aim is one set of alarms on two devices: an edit on either appears on the other, Dismiss or
 Snooze on one silences both, and the app never says "synced" when it does not know. The owner's
@@ -559,17 +561,93 @@ What part A adds, all in `:shared`:
   goes through it; it writes the change, its revision, the outbox and the action log in one
   transaction with the decision itself (a received Dismiss ends the local ring through the
   ringing coordinator, in the same transaction). The transport is an interface
-  (`SyncTransport`); the apps use `SyncTransport.NoPeer` for now.
+  (`SyncTransport`); the apps use the link of part B (below).
 - **Status (`core/SyncStatus.kt`).** "Only on this device", "waiting for the other device", "on
   both devices (as of the last contact)", or "the other device could not schedule it: reason". On
   both is shown only when the peer's receipt names this exact version and reports its own
-  scheduling of it; sending never counts. Model only: no screen shows it yet.
+  scheduling of it; sending never counts. The screens of part B show exactly this.
 
-With no peer (now): each change only gets its revision; nothing is queued (the first meeting's
-inventory carries everything); each Dismiss and Snooze is logged and forgotten two days later.
+With no peer (sync off, or never met): each change only gets its revision; nothing is queued (the
+first meeting's inventory carries everything); each Dismiss and Snooze is logged and forgotten two
+days later.
 
-Not built (part B): the transport over the Wear OS MessageClient to a directly connected node, the
-listener service, the capability that finds the other app, and any screen for sync.
+### Part B: the direct link, its service and screens
+
+- **The link (`alarm/SyncLink.kt`, `alarm/GmsWearApi.kt`).** The sync's transport over the Wear OS
+  `MessageClient`, and nothing else of the Wearable API: no `DataClient`, no `ChannelClient`, no
+  data items, no cloud, no account. The other app is found by its capability `bigalarm_sync_v1`
+  (a name only, no personal data), added with `addLocalCapability` when sync is turned on and
+  removed when it is turned off (a capability in `res/values/wear.xml` could not be withdrawn, so
+  there is none). Every record goes on the one path `/bigalarm/v1/sync`, one record per message.
+- **The one send rule (`SendRule.target`).** A record goes only to a node that has the capability
+  **and** for which Play services' `Node.isNearby()` is true, and only when exactly one such node
+  exists; the rule is asked again at the moment each message is sent. With no such node nothing is
+  sent and the outbox waits. Whether `isNearby` is ever true over Wi-Fi or the cloud rather than
+  Bluetooth is not known: the diagnostics screen shows it so it can be measured on the real pair.
+- **Sending never blocks and never counts as delivery.** `send` puts the bytes on a queue of at most
+  512 messages and returns; one sender sends them one by one, at least 50 ms apart, each with a
+  15 s limit. A send Play services accepted is not an acknowledgement: only part A's receipts are,
+  and the outbox keeps every change until one names it.
+- **Resend and recovery.** The link looks for the peer when sync is turned on, when the process
+  starts, when the app comes to the front, when Play services reports a capability change (the
+  other app appearing or leaving, or its device coming into range), when a message arrives, and
+  after a local change made with no peer connected. Each connection starts with part A's hello and
+  inventory, then the outbox. A failed send tells the sync the peer is gone and tries again after
+  5 s, doubling up to 15 minutes, at most 10 times until something else happens; while changes
+  still wait after a connection, again from 1 minute. No WorkManager: when nothing at all happens,
+  nothing is due (the other device is not in reach), and its coming into reach is a capability
+  change, which Play services delivers to the listener service and which starts the process.
+  Nothing in the link touches ring timing.
+- **The listener (`sync/SyncListenerService.kt` in each app).** A `WearableListenerService`,
+  exported because Play services binds to it from its own process (the library refuses any other
+  caller), with intent filters for exactly the message path and the capability above. It hands the
+  bytes to the link and returns; it starts no activity and no foreground service. Bytes are taken
+  only from a node that has the capability; the sync then takes records only from its peer's
+  origin. A node id is Play services' id of a device; the origin id is this app's id of an install
+  (`DeviceOrigin`); the two are not tied to each other.
+- **The switch, off by default.** "Sync with the phone" (watch Settings) and "Sync with the watch"
+  (phone Settings). Off: nothing is sent, received messages are ignored, the capability is removed,
+  and the lists look as before. Turning it on starts the search; the first meeting merges the two
+  lists (part A's union). Turning it off stops everything and keeps every alarm. An update keeps it
+  off.
+- **Screens.** Settings in each app (and the phone's status screen) say one of: off; looking for
+  the other device; connected to it directly; not in range, with the changes waiting and the last
+  contact; a new device needs confirming (Confirm, Not now); Google Play services missing or too
+  old, or no Wear OS link on this device; the other app missing or of another version. Each alarm
+  carries its status from `SyncStatus` only: one short word after the time on the watch ("on
+  both", "waiting", "local", "problem", "paused"), a line on the phone ("On both (as of 10:15
+  AM)", "Waiting for the watch", "The watch could not schedule it: reason"). "Sync details" (from
+  Settings) shows Play services' version, this device's origin id (shortened), each connected
+  node's id (shortened), name, whether it is nearby and has the capability, the last message sent
+  and received (time and size), the changes waiting and the last error. No alarm names.
+- **Logs** (tags `SyncLink`, `SyncRunner`): node ids shortened, sizes and times; never an alarm's
+  name.
+- **Dependency.** `com.google.android.gms:play-services-wearable` 20.0.1 (April 2026, the newest);
+  it declares no permission. It brings in an old `androidx.fragment` (1.1.0) through
+  play-services-base, which lint rejects for the activity-result API both apps use; `fragment`
+  1.9.2 is declared to lift it. No new permission in either app.
+
+### First run on the real pair
+
+1. Export the watch's alarms first (Settings, Export alarms) and keep the file.
+2. Install both builds. Both say "Off" under the sync switch; nothing has changed on either list.
+3. Watch: Settings, "Sync with the phone" on. It says "Looking for the phone".
+4. Phone: Settings, "Sync with the watch" on. Within a minute both should say "Connected to the
+   watch directly" / "Connected to the phone directly". If either says "A new phone needs
+   confirming" or "A new watch needs confirming" on this first meeting, stop and report it (the
+   first meeting needs no confirmation). "Big Alarm on the phone is missing, of another version, or
+   its sync is off" means the other side's switch is still off or the builds do not match.
+5. The phone's test alarms and the watch's real ones are now merged on both (the union): nothing
+   should be lost or doubled. Each alarm should go from "waiting" to "on both" within seconds.
+6. Edit an alarm on each side; Dismiss a ring on one and check the other stops.
+7. Measure the Bluetooth question: open "Sync details" on both and read the node line (name,
+   "nearby: yes/no"). Then turn Bluetooth off on the phone with Wi-Fi on, wait two minutes and
+   read it again on both. If it still says "nearby: yes" with Bluetooth off, sync is running over a
+   path other than Bluetooth: report it before using sync any further.
+8. Must NOT happen: an alarm appearing or vanishing while either switch is off; "On both" for an
+   alarm the other device does not show; a ring that does not stop on one device when it is
+   dismissed on the other while both say "Connected"; an alarm name in `adb logcat -s SyncLink
+   SyncRunner`.
 
 ## The ringing screen opening by itself
 
@@ -691,8 +769,9 @@ The app on the watch is unaffected; it keeps running the last installed build.
 
 - The ringing screen opens by itself through a full-screen notification request, which Google
   documents as unsupported on Wear OS. One UI 8 Watch honours it; other watches may not.
-- The phone app rings on its own but does not sync with the watch yet (see "The phone app").
-  Syncing the two would use the Wear Data Layer API; the standalone design leaves room for it.
+- Sync between the phone app and the watch is built (Wear OS MessageClient, direct connection
+  only, never Data Layer items) but off by default and never tried between two real devices; see
+  "Watch-phone sync".
 - No tile or watch-face complication yet. A tile showing the next alarm would be a natural addition.
 - The notification text uses the system font size. Only the app's own screens get the big text.
 - The notification panel (swipe right from the watch face) is drawn by the watch, and Wear OS does

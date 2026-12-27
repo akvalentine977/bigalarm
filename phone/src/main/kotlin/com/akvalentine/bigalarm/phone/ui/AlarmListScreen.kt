@@ -107,7 +107,8 @@ fun AlarmListScreen(
         }
     }
     val context = LocalContext.current
-
+    // Each alarm's sync status in words, while sync is on.
+    val syncTexts = rememberSyncTexts(graph, is24h)
     Scaffold(
         containerColor = Color.Black,
         bottomBar = {
@@ -174,6 +175,7 @@ fun AlarmListScreen(
                 AlarmListRow(
                     row = row,
                     status = statuses[row.id],
+                    sync = syncTexts[row.id],
                     refused = refused,
                     onToggle = { on ->
                         scope.launch {
@@ -195,7 +197,7 @@ fun AlarmListScreen(
  * screen reader reads the name part as the whole row in one sentence.
  */
 @Composable
-private fun AlarmListRow(row: AlarmRow, status: String?, refused: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit) {
+private fun AlarmListRow(row: AlarmRow, status: String?, sync: String?, refused: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit) {
     val nameSize = NameText.size()
     Column(
         modifier = Modifier
@@ -244,6 +246,17 @@ private fun AlarmListRow(row: AlarmRow, status: String?, refused: Boolean, onTog
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (warn) Yellow else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (warn) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+                if (sync != null) {
+                    // From the sync's status only: "On both" only once the watch said it holds and scheduled this version.
+                    val problem = sync.startsWith("The watch could not")
+                    Text(
+                        sync,
+                        modifier = Modifier.fillMaxWidth().testTag(Tags.ROW_SYNC + row.id),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (problem) Yellow else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (problem) FontWeight.Bold else FontWeight.Normal,
                     )
                 }
             }

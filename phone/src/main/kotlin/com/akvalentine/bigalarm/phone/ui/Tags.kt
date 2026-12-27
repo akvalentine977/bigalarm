@@ -70,6 +70,16 @@ object Tags {
     const val STATUS_ROW = "status-row-"
     const val STATUS_FIX = "status-fix-"
     const val BEFORE_UNLOCK = "before-unlock"
+    const val STATUS_SYNC = "status-sync"
+
+    const val SYNC_SWITCH = "sync-switch"
+    const val SYNC_STATE = "sync-state"
+    const val SYNC_CONFIRM = "sync-confirm"
+    const val SYNC_NOT_NOW = "sync-not-now"
+    const val SYNC_DETAILS = "sync-details"
+    const val SYNC_DETAILS_SCREEN = "sync-details-screen"
+    const val SYNC_LINE = "sync-line-"
+    const val ROW_SYNC = "alarm-row-sync-"
 
     const val RING_NAME = "ring-name"
     const val RING_TIME = "ring-time"
@@ -94,8 +104,11 @@ object Texts {
     const val DND = "Alarms ring as alarms: the alarm sound and the alarm notification category. Whether they " +
         "sound during Do Not Disturb is up to the phone's Do Not Disturb settings (Android lets alarms through " +
         "unless they are switched off there). This app does not ask for Do Not Disturb access and cannot promise to get through."
-    const val NO_SYNC = "These are this phone's own alarms. Whether the watch has them is not shown here: " +
-        "that comes with syncing, which is not built yet."
+    const val SYNC_OFF = "Off. The alarms on this phone stay on this phone, and the watch's on the watch."
+    const val SYNC_NEWCOMER = "Another watch answered in place of the one this phone knows. Nothing syncs until you confirm it."
+    const val SYNC_LIMITS = "Alarms go to the watch only while it is directly connected (Bluetooth), never through Google's " +
+        "servers. Apart, each device rings its own copy; edits, Dismiss and Snooze wait and are sent when the watch is back. " +
+        "\"On both\" is shown only once the watch has said it holds and scheduled that version."
     const val PAST_DATE = "Choose a future date and time"
     const val PAST_DATE_BODY = "This one-off alarm's date and time have already passed, so it was not saved. Your changes are kept."
     const val ROW_PAST_DATE = "Date has passed. Tap to choose a future date."

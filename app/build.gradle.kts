@@ -84,6 +84,10 @@ dependencies {
 
     implementation(libs.coroutines.android)
 
+    // The watch-phone link: the listener service that receives the phone's messages.
+    implementation(libs.play.services.wearable)
+    implementation(libs.androidx.fragment)
+
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 

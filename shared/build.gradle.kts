@@ -39,6 +39,9 @@ dependencies {
     api(libs.room.runtime)
     api(libs.coroutines.android)
     ksp(libs.room.compiler)
+    // The watch-phone link's Play services side (GmsWearApi). Each app declares it too, for its
+    // listener service.
+    implementation(libs.play.services.wearable)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

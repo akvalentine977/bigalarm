@@ -110,11 +110,21 @@ app can have, so weigh any change to the scheduling or ringing path accordingly.
 - **Not on any device, not committed: database version 4 and the sync core** (plan milestone 5,
   part A, branch `m5-sync-core`). The sync tables, records, wire format, decisions, runner and
   status in `:shared` (README, "Watch-phone sync"); both apps send every edit and every Dismiss
-  and Snooze through it, with no transport, so they behave as before. Transport decision by the
+  and Snooze through it (with part B below as its transport). Transport decision by the
   owner (26 Dec 2026): direct connection only, never Wear Data Layer items. The migration from
   version 3 adds tables only and was tested on version-3 data on the Wear emulator, and by
   release-to-release updates on both emulators (watch from `d830be7`, phone from `175ab40`).
-  The watch is at version 3 now; this is its first version-4 build: a fresh export first. Part B (the MessageClient link, its service, the capability, the screens) is not started.
+  The watch is at version 3 now; this is its first version-4 build: a fresh export first.
+- **Not on any device, not committed: the watch-phone link** (plan milestone 5, part B, branch
+  `m5-sync-link`). Over the Wear OS MessageClient only, to the one node that has the app's sync
+  capability and that Play services reports as nearby (`Node.isNearby`); a listener service in each
+  app; resend with bounded backoff; a sync switch in each app's Settings, OFF by default and kept
+  off by an update; sync state, per-alarm status and a "Sync details" diagnostics screen in both
+  apps (README, "Watch-phone sync", part B, with the first-run checklist for the real pair). Tested
+  on the JVM, with two complete devices joined by an in-process pipe on each emulator, and with each
+  emulator's real Play services (no partner found: the phone emulator has no Wear OS app). Never
+  run between two real or two paired emulators: whether `isNearby` can be true without Bluetooth
+  is the first thing to measure on the real pair.
 - **Open items.** None.
 - **Leftover.** The branch `claude/busy-clarke-x81amk` is unused. Deleting it is the owner's call.
 
@@ -129,7 +139,8 @@ in a few words. That has consequences you can now undo.
   round screen.
 - **You can read the logs.** The app logs under the tags `AlarmScheduler`, `AlarmReceiver`,
   `AlarmRingService`, `RingCoordinator` (every ringing decision, with the ring's key, never a
-  name), `Ringer`, `AlarmRingActivity` and `VoiceCommandListener`.
+  name), `Ringer`, `AlarmRingActivity`, `VoiceCommandListener`, and for sync `SyncRunner` and
+  `SyncLink` (node ids shortened, sizes, never a name).
 - **You can sign, install and tag.** The cloud session could push branches but not tags, and had no
   access to the owner's key.
 
@@ -139,13 +150,13 @@ in a few words. That has consequences you can now undo.
 - A build gets an annotated tag `watch-ok-YYYY-MM-DD` only after the owner says it works on the
   watch. The tag message says what was confirmed.
 - Before pushing, `./gradlew :app:assembleRelease :shared:testDebugUnitTest :app:lintDebug
-  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 229
+  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 330
   unit tests in `shared` and 12 in `app` (`./gradlew :app:testDebugUnitTest`), and, on an
-  emulator only, 21 instrumented tests in `shared` (`./gradlew :shared:connectedDebugAndroidTest`:
-  the database migrations and the ring tables) and 44 in `app`. Lint reports no errors. The warnings of `app` are all
+  emulator only, 30 instrumented tests in `shared` (`./gradlew :shared:connectedDebugAndroidTest`:
+  the database migrations and the ring tables) and 63 in `app`. Lint reports no errors. The warnings of `app` are all
   about newer versions being available, which is expected, see below; `phone` adds one more: its
-  target SDK is not the newest. The phone app has 98 JVM tests (`./gradlew :phone:testDebugUnitTest`)
-  and 55 instrumented ones (`./gradlew :phone:connectedDebugAndroidTest`, Android 17 phone emulator
+  target SDK is not the newest. The phone app has 100 JVM tests (`./gradlew :phone:testDebugUnitTest`)
+  and 72 instrumented ones (`./gradlew :phone:connectedDebugAndroidTest`, Android 17 phone emulator
   only; its ring tests make the emulator vibrate and post notifications; `RingStopRaceTest`, in
   both apps, takes a few minutes).
 - Keep the README's Status section truthful. It separates what has been confirmed on the watch from
@@ -289,4 +300,4 @@ These were noted along the way. None has been requested, so raise them rather th
 - A tile or watch-face complication showing the next alarm.
 - An ongoing-activity indicator on the watch face that leads back to the ringing screen.
 - A phone companion for editing alarms with a real keyboard. (Plan milestone 4: the phone app
-  edits and rings its own alarms; it does not sync yet.)
+  edits and rings its own alarms; milestone 5 syncs it with the watch when both switches are on.)

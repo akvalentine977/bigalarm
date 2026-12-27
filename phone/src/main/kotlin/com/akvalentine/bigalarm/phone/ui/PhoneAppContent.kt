@@ -5,16 +5,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.akvalentine.bigalarm.core.LinkState
 import com.akvalentine.bigalarm.phone.PhoneGraph
 import com.akvalentine.bigalarm.phone.logic.AlarmDraft
 import kotlinx.coroutines.launch
 
 /** The phone app's screens. */
-enum class Screen { LIST, EDIT, SETTINGS, STATUS }
+enum class Screen { LIST, EDIT, SETTINGS, STATUS, SYNC }
 
 /**
  * The draft in the saved state: [AlarmDraft.toSaved] as an ArrayList (a Bundle holds it), read
@@ -39,6 +41,8 @@ fun PhoneAppContent(graph: PhoneGraph, actions: SystemActions = SystemActions.No
     var draft by rememberSaveable(stateSaver = DraftSaver) { mutableStateOf<AlarmDraft?>(null) }
     // The editor was opened from a row whose switch-on was refused: it opens at the date.
     var openAtDate by rememberSaveable { mutableStateOf(false) }
+    // A new peer the owner answered "Not now" for: its buttons stay hidden until the app is opened again.
+    var notNowFor by remember { mutableStateOf<String?>(null) }
 
     fun toList() {
         draft = null
@@ -46,7 +50,7 @@ fun PhoneAppContent(graph: PhoneGraph, actions: SystemActions = SystemActions.No
         screen = Screen.LIST
     }
 
-    BackHandler(enabled = screen != Screen.LIST) { toList() }
+    BackHandler(enabled = screen != Screen.LIST) { if (screen == Screen.SYNC) screen = Screen.SETTINGS else toList() }
 
     when (screen) {
         Screen.LIST -> AlarmListScreen(
@@ -82,7 +86,23 @@ fun PhoneAppContent(graph: PhoneGraph, actions: SystemActions = SystemActions.No
                 )
             }
         }
-        Screen.SETTINGS -> SettingsScreen(graph.settings, onBack = { toList() }, addToHome = addToHome)
+        Screen.SETTINGS -> SettingsScreen(graph.settings, onBack = { toList() }, addToHome = addToHome) {
+            val view = rememberSyncView(graph)
+            SyncSection(
+                view = view,
+                is24h = LocalIs24Hour.current,
+                notNow = view.state.let { it is LinkState.NeedsConfirm && it.candidate == notNowFor },
+                onToggle = { on -> graph.link.turn(on) },
+                onConfirm = { candidate -> graph.link.confirm(candidate) },
+                onNotNow = { notNowFor = (view.state as? LinkState.NeedsConfirm)?.candidate },
+                onDetails = { screen = Screen.SYNC },
+            )
+        }
         Screen.STATUS -> StatusScreen(graph, actions, onBack = { toList() })
+        Screen.SYNC -> {
+            val view = rememberSyncView(graph, diagnose = true)
+            val origin = remember(graph) { runCatching { graph.origin.id() }.getOrDefault("?") }
+            SyncDetailsScreen(view, origin, LocalIs24Hour.current, onBack = { screen = Screen.SETTINGS })
+        }
     }
 }

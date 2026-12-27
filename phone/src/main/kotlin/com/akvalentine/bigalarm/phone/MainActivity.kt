@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity() {
         scope.launch {
             runCatching { graph.scheduler.rescheduleAll() }.onFailure { Log.e(TAG, "Reconcile on resume failed", it) }
         }
+        // Look for the watch again and send what waits (nothing when sync is off).
+        graph.link.kick()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

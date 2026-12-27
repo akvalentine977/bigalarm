@@ -99,6 +99,8 @@ class MainActivity : ComponentActivity() {
             graph.scheduler.rescheduleAll()
             if (graph.coordinator.hasAttempts() && RingingState.active.value == null) AlarmRingService.resume(this@MainActivity)
         }
+        // Look for the phone again and send what waits (nothing when sync is off).
+        graph.link.kick()
     }
 
     override fun onDestroy() {
@@ -124,6 +126,7 @@ object Routes {
     const val SETTINGS_SILENCE = "settings/silence"
     const val SETTINGS_VOICE_TEST = "settings/voice-test"
     const val SETTINGS_EXPORT = "settings/export"
+    const val SETTINGS_SYNC = "settings/sync"
     const val IMPORT = "import"
 }
 
@@ -208,6 +211,7 @@ fun BigAlarmNavHost() {
                 onAutoSilence = { navController.navigate(Routes.SETTINGS_SILENCE) },
                 onVoiceTest = { navController.navigate(Routes.SETTINGS_VOICE_TEST) },
                 onExport = { navController.navigate(Routes.SETTINGS_EXPORT) },
+                onSyncDetails = { navController.navigate(Routes.SETTINGS_SYNC) },
                 onImport = {
                     scope.launch {
                         val offer = withContext(Dispatchers.IO) {
@@ -232,6 +236,7 @@ fun BigAlarmNavHost() {
             )
         }
         composable(Routes.SETTINGS_VOICE_TEST) { VoiceTestScreen() }
+        composable(Routes.SETTINGS_SYNC) { SyncDetailsScreen() }
         composable(Routes.SETTINGS_TEXT) { TextSizeScreen() }
         composable(Routes.SETTINGS_SNOOZE) { SnoozeMinutesScreen() }
         composable(Routes.SETTINGS_SILENCE) { AutoSilenceScreen() }

@@ -45,8 +45,9 @@ import java.time.ZonedDateTime
 import java.util.UUID
 
 /**
- * The way out to the other device. Part B implements it over a direct connection; this part has
- * only [NoPeer]: nothing is ever sent.
+ * The way out to the other device. [SyncLink] is the real one (the Wear OS MessageClient, to a
+ * directly connected peer only); [NoPeer] sends nothing (tests, and what the link is while sync
+ * is switched off).
  */
 interface SyncTransport {
     /** Hands one encoded message to the directly connected peer, without waiting; false when there is none. */
@@ -125,10 +126,11 @@ interface DefinitionWrites {
  * revision and an action is only logged (forgotten after two days): no outbox, nothing sent, and
  * the registrations, rings and screens are what they were without sync.
  *
- * What part B's transport calls: [receive] for each message, [peerConnected] and
- * [peerDisconnected] when the peer's node comes and goes, [confirmPeer] when the user accepts a new
- * peer. [status] and [statusOf] are the honest status (see [SyncStatus]). [log] gets ids and
- * outcomes, never a name; [observer] gets every step after it committed (for tests).
+ * What the transport ([SyncLink], as a [SyncEndpoint]) calls: [receive] for each message,
+ * [peerConnected] and [peerDisconnected] when the peer's node comes and goes, [confirmPeer] when
+ * the user accepts a new peer, [summary] for the screens. [status], [statusOf] and [statuses] are
+ * the honest status (see [SyncStatus]). [log] gets ids and outcomes, never a name; [observer]
+ * gets every step after it committed (the link, and tests).
  */
 class SyncRunner(
     private val alarms: AlarmDao,
@@ -143,7 +145,7 @@ class SyncRunner(
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val log: (String) -> Unit = {},
     private val observer: (SyncStep) -> Unit = {},
-) : DefinitionWrites, RingActionLog {
+) : DefinitionWrites, RingActionLog, SyncEndpoint {
     private val repository = AlarmRepository(alarms)
     private val schedules: ScheduleReporter = schedules ?: ScheduleReporter.fromRegistrations(repository)
 
@@ -235,8 +237,20 @@ class SyncRunner(
 
     // ---- From the transport ----
 
+    /** Every alarm's status (by uuid, deleted ones left out), from one reading of the state. */
+    suspend fun statuses(): Map<String, AlarmSyncStatus> = scheduler.lock.withLock {
+        val s = state()
+        s.definitions.values.filter { !it.gone }.associate { it.uuid to SyncStatus.of(s, it.uuid) }
+    }
+
+    /** For the link ([SyncLink]): the pairing, a newcomer waiting to be confirmed, whether the peer is connected, the outbox size. */
+    override suspend fun summary(): EndpointSummary = scheduler.lock.withLock {
+        val s = state()
+        EndpointSummary(SyncStatus.overview(s).peer, s.peer?.candidate, connected, s.outbox.size)
+    }
+
     /** One message from the transport. Anything that does not decode, or is not from the peer to this device, changes nothing. */
-    suspend fun receive(message: ByteArray) {
+    override suspend fun receive(message: ByteArray) {
         scheduler.lock.withLock {
             val peer = sync.state()?.peerOrigin
             when (val decoded = SyncCodec.decodeFor(message, self(), peer)) {
@@ -246,12 +260,12 @@ class SyncRunner(
         }
     }
 
-    suspend fun peerConnected() = step(reconcile = false) { SyncEvent.PeerConnected(newId(), it) }
+    override suspend fun peerConnected() = step(reconcile = false) { SyncEvent.PeerConnected(newId(), it) }
 
-    suspend fun peerDisconnected() = step(reconcile = false) { SyncEvent.PeerDisconnected(it) }
+    override suspend fun peerDisconnected() = step(reconcile = false) { SyncEvent.PeerDisconnected(it) }
 
     /** The user accepts [origin], which said hello in the peer's place, as the new peer. */
-    suspend fun confirmPeer(origin: String) = step(reconcile = false) { SyncEvent.ConfirmPeer(origin, newId(), it) }
+    override suspend fun confirmPeer(origin: String) = step(reconcile = false) { SyncEvent.ConfirmPeer(origin, newId(), it) }
 
     /** Housekeeping (forgets actions that can no longer matter); every start of the process. */
     suspend fun tick() = step(reconcile = false) { SyncEvent.Tick(it) }

@@ -2,6 +2,7 @@ package com.akvalentine.bigalarm.data
 
 import android.content.Context
 import androidx.core.content.edit
+import com.akvalentine.bigalarm.alarm.LinkPrefs
 import com.akvalentine.bigalarm.core.Alarm
 import com.akvalentine.bigalarm.core.NameFormat
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +40,28 @@ class Settings(context: Context) {
     private val _voiceControl = MutableStateFlow(prefs.getBoolean(KEY_VOICE_CONTROL, false))
     /** Listen for "stop" / "snooze" while the ringing screen is showing. Needs the microphone permission. */
     val voiceControl: StateFlow<Boolean> = _voiceControl
+
+    private val _syncEnabled = MutableStateFlow(prefs.getBoolean(KEY_SYNC_ENABLED, false))
+
+    /**
+     * "Sync with the phone". Off until the owner turns it on (an update keeps it off): the watch
+     * holds the real alarms, and nothing may be merged with the phone's before he says so.
+     */
+    val syncEnabled: StateFlow<Boolean> = _syncEnabled
+
+    /** The switch and the time of the last contact as the link keeps them ([SyncLink]). */
+    val linkPrefs: LinkPrefs = object : LinkPrefs {
+        override fun enabled() = _syncEnabled.value
+
+        override fun setEnabled(on: Boolean) {
+            _syncEnabled.value = on
+            prefs.edit { putBoolean(KEY_SYNC_ENABLED, on) }
+        }
+
+        override fun lastContact(): Long? = prefs.getLong(KEY_SYNC_CONTACT, 0L).takeIf { it > 0 }
+
+        override fun setLastContact(at: Long) = prefs.edit { putLong(KEY_SYNC_CONTACT, at) }
+    }
 
     /** The alarm's own snooze length, or the app default. */
     fun effectiveSnoozeMinutes(alarm: Alarm): Int = alarm.snoozeMinutes ?: snoozeMinutes.value
@@ -101,5 +124,7 @@ class Settings(context: Context) {
         private const val KEY_DEFAULT_RING_UNTIL_DISMISSED = "default_ring_until_dismissed"
         private const val KEY_UPPERCASE_NAMES = "uppercase_names"
         private const val KEY_VOICE_CONTROL = "voice_control"
+        private const val KEY_SYNC_ENABLED = "sync_enabled"
+        private const val KEY_SYNC_CONTACT = "sync_last_contact"
     }
 }

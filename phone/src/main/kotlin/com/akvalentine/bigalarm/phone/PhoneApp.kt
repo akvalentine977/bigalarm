@@ -4,7 +4,10 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import com.akvalentine.bigalarm.alarm.GmsWearApi
+import com.akvalentine.bigalarm.alarm.SyncLink
 import com.akvalentine.bigalarm.alarm.SystemAlarms
+import com.akvalentine.bigalarm.alarm.WearApi
 import com.akvalentine.bigalarm.data.AlarmDatabase
 import com.akvalentine.bigalarm.data.AlarmRepository
 import com.akvalentine.bigalarm.data.DeviceOrigin
@@ -45,11 +48,19 @@ class PhoneGraph(
     val settings: PhoneSettings = PhoneSettings(context),
     alarmClock: SystemAlarmClock? = null,
     private val checks: () -> SystemSnapshot = { SystemChecks.read(context) },
+    /** Play services' Wearable clients, or a stand-in (tests). */
+    wear: WearApi? = null,
 ) {
     /** This install's origin id, recorded on every change made here (as on the watch). */
     val origin: DeviceOrigin = DeviceOrigin.of(context)
     val database: AlarmDatabase = database ?: AlarmDatabase.build(context, origin)
     val repository = AlarmRepository(this.database.alarmDao())
+
+    /** Work of the link and the listener service that outlives the callback that started it. */
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** The direct link to the watch ([SyncLink]); its switch is [PhoneSettings.syncEnabled], off by default. */
+    val link = SyncLink(wear ?: GmsWearApi(context), settings.linkPrefs, background, log = { Log.i("SyncLink", it) })
 
     private val alarms = PhoneAlarms(
         repository,
@@ -59,6 +70,8 @@ class PhoneGraph(
         clock = clock,
         log = { Log.i("RingCoordinator", it) },
         store = SyncStore(this.database.alarmDao(), this.database.syncDao(), RoomTransactions(this.database)),
+        transport = link,
+        observer = { link.afterStep(it) },
     )
 
     /** What the system answered for each alarm's registration in this process. */
@@ -66,8 +79,8 @@ class PhoneGraph(
     val scheduler = alarms.scheduler
     val coordinator = alarms.coordinator
 
-    /** The watch-phone sync (no transport yet: nothing is sent or received). */
-    val sync = alarms.sync!!
+    /** The watch-phone sync; its transport is [link] (nothing sent or received while sync is off). */
+    val sync = alarms.sync!!.also { link.attach(it) }
 
     /** Where the writes register alarms with the system: the shared scheduler. */
     val systemAlarms: SystemAlarms = alarms.systemAlarms
@@ -107,6 +120,8 @@ class PhoneApp : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             runCatching { graph.scheduler.rescheduleAll() }.onFailure { Log.e(TAG, "Reconcile on start failed", it) }
             runCatching { graph.sync.tick() }.onFailure { Log.e(TAG, "Sync housekeeping on start failed", it) }
+            // The capability as the switch says, and a first look for the watch (nothing when off).
+            graph.link.start()
         }
     }
 

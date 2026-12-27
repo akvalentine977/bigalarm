@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.akvalentine.bigalarm.core.LinkState
 import com.akvalentine.bigalarm.phone.PhoneGraph
 import com.akvalentine.bigalarm.phone.logic.RequirementRow
 import com.akvalentine.bigalarm.phone.logic.Requirements
@@ -78,7 +79,15 @@ fun StatusScreen(graph: PhoneGraph, actions: SystemActions, onBack: () -> Unit) 
             SectionTitle("Do Not Disturb")
             Text(Texts.DND, style = MaterialTheme.typography.bodyLarge, color = Color.White)
             SectionTitle("The watch")
-            Text(Texts.NO_SYNC, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+            val sync = rememberSyncView(graph)
+            Text(
+                syncTitle(sync, LocalIs24Hour.current),
+                modifier = Modifier.fillMaxWidth().testTag(Tags.STATUS_SYNC),
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (sync.state == LinkState.Connected || sync.state == LinkState.Off) Color.White else Yellow,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(Texts.SYNC_LIMITS, style = MaterialTheme.typography.bodyLarge, color = Color.White)
         }
     }
 }

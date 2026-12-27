@@ -2,6 +2,7 @@ package com.akvalentine.bigalarm.phone
 
 import android.content.Context
 import androidx.core.content.edit
+import com.akvalentine.bigalarm.alarm.LinkPrefs
 import com.akvalentine.bigalarm.core.Alarm
 import com.akvalentine.bigalarm.core.NameFormat
 import com.akvalentine.bigalarm.phone.logic.NewAlarmDefaults
@@ -48,6 +49,28 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
 
     /** How long a ring lasts before it stops and is reported missed (unless the alarm rings until dismissed). */
     val autoSilenceMinutes: StateFlow<Int> = _autoSilenceMinutes
+
+    private val _syncEnabled = MutableStateFlow(prefs.getBoolean(KEY_SYNC_ENABLED, false))
+
+    /**
+     * "Sync with the watch". Off until the owner turns it on (an update keeps it off): the watch
+     * holds the real alarms, and nothing may be merged with this phone's before he says so.
+     */
+    val syncEnabled: StateFlow<Boolean> = _syncEnabled
+
+    /** The switch and the time of the last contact as the link keeps them ([com.akvalentine.bigalarm.alarm.SyncLink]). */
+    val linkPrefs: LinkPrefs = object : LinkPrefs {
+        override fun enabled() = _syncEnabled.value
+
+        override fun setEnabled(on: Boolean) {
+            _syncEnabled.value = on
+            prefs.edit { putBoolean(KEY_SYNC_ENABLED, on) }
+        }
+
+        override fun lastContact(): Long? = prefs.getLong(KEY_SYNC_CONTACT, 0L).takeIf { it > 0 }
+
+        override fun setLastContact(at: Long) = prefs.edit { putLong(KEY_SYNC_CONTACT, at) }
+    }
 
     /** The snooze a ring of [alarm] uses: its own length, or the app-wide one. */
     fun effectiveSnoozeMinutes(alarm: Alarm): Int = PhoneSettingsRules.effectiveSnooze(alarm, snoozeMinutes.value)
@@ -105,5 +128,7 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
         private const val KEY_DEFAULT_VIBRATE = "default_vibrate"
         private const val KEY_DEFAULT_SOUND = "default_sound"
         private const val KEY_DEFAULT_RING_UNTIL_DISMISSED = "default_ring_until_dismissed"
+        private const val KEY_SYNC_ENABLED = "sync_enabled"
+        private const val KEY_SYNC_CONTACT = "sync_last_contact"
     }
 }
