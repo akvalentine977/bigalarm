@@ -75,6 +75,14 @@ class SettingsCharacterizationTest {
     }
 
     @Test
+    fun reusingNamesIsOffUntilTurnedOnAndIsKept() {
+        assertEquals("with nothing stored", false, Settings(context).reuseNames.value)
+        Settings(context).setReuseNames(true)
+        assertEquals(mapOf("reuse_names" to true), prefs.all.toMap())
+        assertEquals(true, Settings(context).reuseNames.value)
+    }
+
+    @Test
     fun anAlarmsOwnSnoozeLengthWinsOverTheDefault() {
         val settings = Settings(context)
         settings.setSnoozeMinutes(9)

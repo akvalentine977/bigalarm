@@ -31,6 +31,10 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
     private val _uppercaseNames = MutableStateFlow(prefs.getBoolean(KEY_UPPERCASE_NAMES, true))
     val uppercaseNames: StateFlow<Boolean> = _uppercaseNames
 
+    private val _reuseNames = MutableStateFlow(prefs.getBoolean(KEY_REUSE_NAMES, false))
+    /** Offer the names of the alarms already stored when naming an alarm. Off unless turned on. */
+    val reuseNames: StateFlow<Boolean> = _reuseNames
+
     private val _snoozeMinutes = MutableStateFlow(prefs.getInt(KEY_SNOOZE, PhoneSettingsRules.DEFAULT_SNOOZE_MINUTES))
     val snoozeMinutes: StateFlow<Int> = _snoozeMinutes
 
@@ -91,6 +95,11 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
         prefs.edit { putBoolean(KEY_UPPERCASE_NAMES, value) }
     }
 
+    fun setReuseNames(value: Boolean) {
+        _reuseNames.value = value
+        prefs.edit { putBoolean(KEY_REUSE_NAMES, value) }
+    }
+
     fun setSnoozeMinutes(minutes: Int) {
         val value = PhoneSettingsRules.snooze(minutes)
         _snoozeMinutes.value = value
@@ -123,6 +132,7 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
         // The watch's key names, so the two read alike; the files are on different devices.
         private const val KEY_TEXT_SCALE = "text_scale"
         private const val KEY_UPPERCASE_NAMES = "uppercase_names"
+        private const val KEY_REUSE_NAMES = "reuse_names"
         private const val KEY_SNOOZE = "snooze_minutes"
         private const val KEY_AUTO_SILENCE = "auto_silence_minutes"
         private const val KEY_DEFAULT_VIBRATE = "default_vibrate"

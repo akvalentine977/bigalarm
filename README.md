@@ -43,8 +43,9 @@ glasses and it stops at 15 alarms.
   gives up and posts a "Missed" notification. A ring the system delivers later than that time (the
   clock was moved forward past it, the watch was off or asleep) does not ring at all: it is shown
   as missed straight away. See "How a ring is identified" below.
-- **Fast entry.** Names are typed or dictated with the watch's own input method. Names already used
-  by other alarms are offered as one-tap choices. Any alarm can be duplicated.
+- **Fast entry.** Names are typed or dictated with the watch's own input method. With "Reuse names"
+  turned on in Settings (it is off unless turned on), names already used by other alarms are
+  offered as one-tap choices. Any alarm can be duplicated.
 - **Export and import (tried on an emulator only, not yet on the watch).** Settings, Export alarms
   writes every alarm to one JSON file on the watch; Import alarms reads it back and, after an
   on-screen confirmation, adds only the alarms that are missing. The same confirmation can be
@@ -348,7 +349,8 @@ What it does:
   capitals as the watch, and the same text-size multiplier on top of the system font size), its
   time in the phone's 12- or 24-hour format, its repeat, an on/off switch, its next ring as a
   date and time, and its status on this phone (below). In the watch's order (time, then name).
-- **Add and edit**: name (with one-tap reuse of names already used), time, every repeat mode the
+- **Add and edit**: name (with one-tap reuse of names already used, when "Reuse names" is on in
+  Settings; it is off unless turned on), time, every repeat mode the
   watch has (once, once on a date, every day, chosen days of the week, every N days from a start
   date), the alarm's own snooze length or the app default, ring until dismissed, vibrate and
   sound. Duplicate, and Delete after a confirmation. Changing anything about an alarm that is off

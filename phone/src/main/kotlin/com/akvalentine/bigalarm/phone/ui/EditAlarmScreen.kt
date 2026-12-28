@@ -88,6 +88,7 @@ fun EditAlarmScreen(
     var busy by remember { mutableStateOf(false) }
     val defaultSnooze by graph.settings.snoozeMinutes.collectAsState()
     val names by remember(graph) { graph.repository.observeNames() }.collectAsState(initial = emptyList())
+    val reuseNames by graph.settings.reuseNames.collectAsState()
     val is24h = LocalIs24Hour.current
     val uppercase = LocalUppercaseNames.current
     val locale = LocalConfiguration.current.locales[0]
@@ -171,7 +172,7 @@ fun EditAlarmScreen(
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
             )
-            val reusable = names.filter { it != alarm.name }
+            val reusable = if (reuseNames) names.filter { it != alarm.name } else emptyList()
             if (reusable.isNotEmpty()) {
                 Text("Use a name again", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

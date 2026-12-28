@@ -37,6 +37,10 @@ class Settings(context: Context) {
     /** Show alarm names in capital letters. */
     val uppercaseNames: StateFlow<Boolean> = _uppercaseNames
 
+    private val _reuseNames = MutableStateFlow(prefs.getBoolean(KEY_REUSE_NAMES, false))
+    /** Offer the names of the alarms already stored when naming an alarm. Off unless turned on. */
+    val reuseNames: StateFlow<Boolean> = _reuseNames
+
     private val _voiceControl = MutableStateFlow(prefs.getBoolean(KEY_VOICE_CONTROL, false))
     /** Listen for "stop" / "snooze" while the ringing screen is showing. Needs the microphone permission. */
     val voiceControl: StateFlow<Boolean> = _voiceControl
@@ -104,6 +108,11 @@ class Settings(context: Context) {
         prefs.edit { putBoolean(KEY_UPPERCASE_NAMES, value) }
     }
 
+    fun setReuseNames(value: Boolean) {
+        _reuseNames.value = value
+        prefs.edit { putBoolean(KEY_REUSE_NAMES, value) }
+    }
+
     fun setVoiceControl(value: Boolean) {
         _voiceControl.value = value
         prefs.edit { putBoolean(KEY_VOICE_CONTROL, value) }
@@ -123,6 +132,7 @@ class Settings(context: Context) {
         private const val KEY_DEFAULT_SOUND = "default_sound"
         private const val KEY_DEFAULT_RING_UNTIL_DISMISSED = "default_ring_until_dismissed"
         private const val KEY_UPPERCASE_NAMES = "uppercase_names"
+        private const val KEY_REUSE_NAMES = "reuse_names"
         private const val KEY_VOICE_CONTROL = "voice_control"
         private const val KEY_SYNC_ENABLED = "sync_enabled"
         private const val KEY_SYNC_CONTACT = "sync_last_contact"

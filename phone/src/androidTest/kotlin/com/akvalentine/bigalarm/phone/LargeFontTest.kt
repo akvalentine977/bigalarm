@@ -137,7 +137,7 @@ class LargeFontTest {
         compose.waitForTag(Tags.OPEN_SETTINGS)
         compose.inList(Tags.OPEN_SETTINGS).performClick()
         compose.waitForTag(Tags.SETTINGS)
-        for (tag in listOf(Tags.BACK, Tags.TEXT_SMALLER, Tags.CAPITALS, Tags.SNOOZE_LESS, Tags.SNOOZE_MORE, Tags.DEFAULT_VIBRATE, Tags.DEFAULT_SOUND, Tags.DEFAULT_RING_UNTIL_DISMISSED)) {
+        for (tag in listOf(Tags.BACK, Tags.TEXT_SMALLER, Tags.CAPITALS, Tags.REUSE_NAMES, Tags.SNOOZE_LESS, Tags.SNOOZE_MORE, Tags.DEFAULT_VIBRATE, Tags.DEFAULT_SOUND, Tags.DEFAULT_RING_UNTIL_DISMISSED)) {
             reachable(tag)
         }
         // At the largest name size "larger" is the end of the range and disabled, but still on screen.

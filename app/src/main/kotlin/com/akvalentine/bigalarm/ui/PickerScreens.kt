@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -42,6 +43,8 @@ import androidx.wear.input.RemoteInputIntentHelper
 import com.akvalentine.bigalarm.appGraph
 import com.akvalentine.bigalarm.core.Format
 import com.akvalentine.bigalarm.core.Repeat
+import com.akvalentine.bigalarm.data.AlarmRepository
+import com.akvalentine.bigalarm.data.Settings
 import com.akvalentine.bigalarm.core.RepeatType
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -49,11 +52,18 @@ import java.time.format.TextStyle
 
 private const val REMOTE_INPUT_KEY = "alarm_name"
 
-/** Name entry: the system keyboard / voice input, plus one-tap reuse of names already in use. */
+/**
+ * Name entry: the system keyboard / voice input, plus one-tap reuse of names already in use when
+ * the "Reuse names" setting is on (it is off unless turned on).
+ */
 @Composable
-fun NameScreen(onDone: () -> Unit) {
-    val context = LocalContext.current
-    val names by context.appGraph.repository.observeNames().collectAsState(initial = emptyList())
+fun NameScreen(
+    onDone: () -> Unit,
+    repository: AlarmRepository = LocalContext.current.appGraph.repository,
+    settings: Settings = LocalContext.current.appGraph.settings,
+) {
+    val names by remember(repository) { repository.observeNames() }.collectAsState(initial = emptyList())
+    val reuseNames by settings.reuseNames.collectAsState()
     val draft by EditDraft.alarm.collectAsState()
     val listState = rememberTransformingLazyColumnState()
     val nameSize = NameText.listSize()
@@ -98,7 +108,7 @@ fun NameScreen(onDone: () -> Unit) {
                     label = { Text("Type or speak") },
                 )
             }
-            if (names.isNotEmpty()) {
+            if (reuseNames && names.isNotEmpty()) {
                 item { ListHeader { Text("Reuse a name") } }
                 items(names, key = { it }) { name ->
                     FilledTonalButton(

@@ -50,6 +50,7 @@ fun SettingsScreen(
 ) {
     val scale by settings.textScale.collectAsState()
     val uppercase by settings.uppercaseNames.collectAsState()
+    val reuseNames by settings.reuseNames.collectAsState()
     val snooze by settings.snoozeMinutes.collectAsState()
     val ringMinutes by settings.autoSilenceMinutes.collectAsState()
     val vibrate by settings.defaultVibrate.collectAsState()
@@ -112,6 +113,7 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             SwitchRow("Capital letters", uppercase, settings::setUppercaseNames, Tags.CAPITALS, "Show alarm names in capitals")
+            SwitchRow("Reuse names", reuseNames, settings::setReuseNames, Tags.REUSE_NAMES, "Offer names already used when naming an alarm")
 
             SectionTitle("Snooze")
             Stepper(

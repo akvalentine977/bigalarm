@@ -49,6 +49,7 @@ object Tags {
     const val TEXT_LARGER = "text-larger"
     const val TEXT_SIZE_VALUE = "text-size-value"
     const val CAPITALS = "capitals"
+    const val REUSE_NAMES = "reuse-names"
     const val SNOOZE_LESS = "snooze-less"
     const val SNOOZE_MORE = "snooze-more"
     const val SNOOZE_VALUE = "snooze-value"

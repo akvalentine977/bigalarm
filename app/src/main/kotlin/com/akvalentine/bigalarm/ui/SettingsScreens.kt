@@ -62,6 +62,7 @@ fun SettingsScreen(
     val defaultSound by settings.defaultSound.collectAsState()
     val defaultRingUntilDismissed by settings.defaultRingUntilDismissed.collectAsState()
     val uppercase by settings.uppercaseNames.collectAsState()
+    val reuseNames by settings.reuseNames.collectAsState()
     val voiceControl by settings.voiceControl.collectAsState()
     val listState = rememberTransformingLazyColumnState()
 
@@ -112,6 +113,15 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Capital letters") },
                     secondaryLabel = { Text("Show alarm names in capitals") },
+                )
+            }
+            item {
+                SwitchButton(
+                    checked = reuseNames,
+                    onCheckedChange = settings::setReuseNames,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Reuse names") },
+                    secondaryLabel = { Text("Offer names already used") },
                 )
             }
             item {

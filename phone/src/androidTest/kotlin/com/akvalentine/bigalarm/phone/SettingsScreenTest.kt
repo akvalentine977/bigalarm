@@ -54,6 +54,8 @@ class SettingsScreenTest {
         compose.onNodeWithTag(Tags.TEXT_LARGER).performScrollTo().performClick()
         compose.onNodeWithTag(Tags.TEXT_SIZE_VALUE).assertTextEquals("1.75x")
         compose.onNodeWithTag(Tags.CAPITALS).performScrollTo().performClick()
+        assertEquals("off unless turned on", false, graph.settings.reuseNames.value)
+        compose.onNodeWithTag(Tags.REUSE_NAMES).performScrollTo().performClick()
         compose.onNodeWithTag(Tags.SNOOZE_MORE).performScrollTo().performClick()
         compose.onNodeWithTag(Tags.SNOOZE_VALUE).assertTextEquals("11 min")
         compose.onNodeWithTag(Tags.DEFAULT_SOUND).performScrollTo().performClick()
@@ -66,6 +68,7 @@ class SettingsScreenTest {
         val again = PhoneSettings(targetContext, "settings-test-settings")
         assertEquals(1.75f, again.textScale.value)
         assertEquals(false, again.uppercaseNames.value)
+        assertEquals(true, again.reuseNames.value)
         assertEquals(11, again.snoozeMinutes.value)
         assertEquals(true, again.defaultSound.value)
 

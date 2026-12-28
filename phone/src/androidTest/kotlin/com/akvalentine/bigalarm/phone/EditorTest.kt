@@ -198,6 +198,22 @@ class EditorTest {
     }
 
     @Test
+    fun namesAlreadyUsedAreOfferedOnlyWhenTheSettingIsOn() {
+        seed(Alarm(name = "Water the ferns", hour = 6, repeat = Repeat(RepeatType.DAILY)))
+        assertEquals("off unless turned on", false, graph.settings.reuseNames.value)
+        compose.showPhone(graph)
+        startNew("Something new")
+        compose.waitForIdle()
+        compose.onNodeWithTag(Tags.REUSE_NAME + "Water the ferns").assertDoesNotExist()
+        compose.onNode(hasText("Use a name again")).assertDoesNotExist()
+
+        compose.runOnIdle { graph.settings.setReuseNames(true) }
+        compose.waitForTag(Tags.REUSE_NAME + "Water the ferns")
+        tap(Tags.REUSE_NAME + "Water the ferns")
+        compose.onNodeWithTag(Tags.NAME_FIELD).assertTextContains("Water the ferns")
+    }
+
+    @Test
     fun duplicateMakesAnIndependentCopyWithItsOwnIdentity() {
         val id = seed(Alarm(name = "Stretch", hour = 6, repeat = Repeat(RepeatType.DAILY)))
         val source = runBlocking { graph.repository.getStored(id)!! }
