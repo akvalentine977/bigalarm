@@ -187,6 +187,8 @@ class AlarmRingService : Service(), RingOutput {
     private fun startOutput(key: AttemptKey) {
         val alarm = known[key.alarmUuid] ?: return
         acquireWakeLocks(indefinite = alarm.ringUntilDismissed)
+        // The receiver kept the watch awake until here; the ring's own lock does from now on.
+        RingHandoff.of(this).release()
         // An alarm with neither vibration nor sound would be useless, so vibrate at least.
         ringer.start(vibrate = alarm.vibrate || !alarm.sound, sound = alarm.sound)
         sounding = key
@@ -211,6 +213,8 @@ class AlarmRingService : Service(), RingOutput {
             RingingState.set(null, 0)
             ringer.stop()
             releaseWakeLocks()
+            // Nothing is due: a delivery that started no ring lets the watch sleep again.
+            RingHandoff.of(this@AlarmRingService).release()
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
     }

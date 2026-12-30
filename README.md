@@ -698,6 +698,12 @@ AlarmManager.setAlarmClock ──► AlarmReceiver ──► AlarmRingService (f
 Room (alarms.db) ◄──► AlarmRepository ◄──► AlarmActions ──► AlarmScheduler.rescheduleAll()
 ```
 
+Between the alarm's broadcast and the service's first line nothing of the system's keeps the
+device awake (AlarmManager holds it only while the receiver runs), and a watch goes back to sleep
+there. `RingHandoff` (in `shared`) covers that gap in both apps: the receiver takes a timed wake
+lock (60 seconds at most) before asking for the service, and the service lets it go once it rings
+under its own lock, or once it has stopped with nothing to ring.
+
 The packages below are spread over the modules: `core/`, Room and scheduling are in `shared`, the
 rest in `app`.
 

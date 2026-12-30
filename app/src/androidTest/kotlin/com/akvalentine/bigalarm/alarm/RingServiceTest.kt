@@ -109,6 +109,38 @@ class RingServiceTest {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
         )
 
+    /** The receiver's own onReceive, on the main thread, so the service cannot start before it returns. */
+    private fun receiveOnMain(key: AttemptKey): Boolean {
+        var heldOnReturn = false
+        instrumentation.runOnMainSync {
+            AlarmReceiver().onReceive(context, Intent("com.akvalentine.bigalarm.action.FIRE").setData(uri(key)))
+            heldOnReturn = RingHandoff.of(context).held
+        }
+        return heldOnReturn
+    }
+
+    @Test
+    fun theDeviceIsKeptAwakeFromTheBroadcastUntilTheServiceRings() {
+        val (_, a) = alarm("Awake until it rings")
+        val key = dueNow(a)
+        RingHandoff.of(context).release()
+        assertTrue("held when the receiver returns, before the service exists", receiveOnMain(key))
+        waitFor("it rings") { RingingState.active.value?.key == key }
+        // Far sooner than the hold's own time limit: the service let go, having its own lock.
+        waitFor("the hand-over lock is released once it rings", seconds = 5) { !RingHandoff.of(context).held }
+        assertEquals("still ringing", key, RingingState.active.value?.key)
+    }
+
+    @Test
+    fun theDeviceIsLetSleepAgainWhenADeliveryStartsNoRing() {
+        // An alarm that does not exist: the service decides there is nothing to ring and stops.
+        val key = dueNow(java.util.UUID.randomUUID().toString())
+        RingHandoff.of(context).release()
+        assertTrue("held when the receiver returns", receiveOnMain(key))
+        waitFor("released when the service has stopped with nothing to ring", seconds = 10) { !RingHandoff.of(context).held }
+        assertNull(RingingState.active.value)
+    }
+
     @Test
     fun theKeyGoesFromTheBroadcastToTheNotificationUnchangedAndStaleTapsDoNothingToB() {
         val (_, a) = alarm("Ring path A")

@@ -52,12 +52,16 @@ class AlarmReceiver : BroadcastReceiver() {
 
     private fun fire(context: Context, key: AttemptKey) {
         Log.i(TAG, "Due: $key")
+        // The system keeps the watch awake only until this returns; the service starts after that.
+        val handoff = RingHandoff.of(context)
+        handoff.hold()
         try {
             // Allowed from the background because this broadcast comes from an exact alarm.
             context.startForegroundService(AlarmRingService.startIntent(context, key))
         } catch (e: Exception) {
             Log.e(TAG, "Could not start ringing service, posting plain notification", e)
             postFallbackNotification(context, key)
+            handoff.release()
         }
     }
 

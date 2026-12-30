@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.text.format.DateFormat
 import android.util.Log
+import com.akvalentine.bigalarm.alarm.RingHandoff
 import com.akvalentine.bigalarm.alarm.RingOutput
 import com.akvalentine.bigalarm.alarm.RingServiceStop
 import com.akvalentine.bigalarm.core.Alarm
@@ -190,6 +191,8 @@ class PhoneRingService : Service(), RingOutput {
     private fun startOutput(key: AttemptKey) {
         val alarm = known[key.alarmUuid] ?: return
         acquireWakeLock(indefinite = alarm.ringUntilDismissed)
+        // The receiver kept the phone awake until here; the ring's own lock does from now on.
+        RingHandoff.of(this).release()
         // An alarm with neither vibration nor sound would be useless, so it vibrates at least (as on the watch).
         ringer.start(vibrate = alarm.vibrate || !alarm.sound, sound = alarm.sound)
         sounding = key
@@ -214,6 +217,8 @@ class PhoneRingService : Service(), RingOutput {
             PhoneRingingState.set(null, 0)
             ringer.stop()
             releaseWakeLock()
+            // Nothing is due: a delivery that started no ring lets the phone sleep again.
+            RingHandoff.of(this@PhoneRingService).release()
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
     }

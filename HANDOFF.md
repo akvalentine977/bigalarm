@@ -150,13 +150,13 @@ in a few words. That has consequences you can now undo.
 - A build gets an annotated tag `watch-ok-YYYY-MM-DD` only after the owner says it works on the
   watch. The tag message says what was confirmed.
 - Before pushing, `./gradlew :app:assembleRelease :shared:testDebugUnitTest :app:lintDebug
-  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 330
+  :shared:lintDebug :phone:lintDebug` should pass, subject to the freeze risk above. There are 334
   unit tests in `shared` and 12 in `app` (`./gradlew :app:testDebugUnitTest`), and, on an
   emulator only, 30 instrumented tests in `shared` (`./gradlew :shared:connectedDebugAndroidTest`:
-  the database migrations and the ring tables) and 67 in `app`. Lint reports no errors. The warnings of `app` are all
+  the database migrations and the ring tables) and 69 in `app`. Lint reports no errors. The warnings of `app` are all
   about newer versions being available, which is expected, see below; `phone` adds one more: its
   target SDK is not the newest. The phone app has 100 JVM tests (`./gradlew :phone:testDebugUnitTest`)
-  and 73 instrumented ones (`./gradlew :phone:connectedDebugAndroidTest`, Android 17 phone emulator
+  and 75 instrumented ones (`./gradlew :phone:connectedDebugAndroidTest`, Android 17 phone emulator
   only; its ring tests make the emulator vibrate and post notifications; `RingStopRaceTest`, in
   both apps, takes a few minutes).
 - Keep the README's Status section truthful. It separates what has been confirmed on the watch from

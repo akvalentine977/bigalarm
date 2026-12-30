@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.akvalentine.bigalarm.alarm.RingHandoff
 import com.akvalentine.bigalarm.core.AttemptKey
 import com.akvalentine.bigalarm.core.Brand
 import com.akvalentine.bigalarm.core.RingUri
@@ -42,12 +43,16 @@ class PhoneAlarmReceiver : BroadcastReceiver() {
 
     private fun ring(context: Context, key: AttemptKey) {
         Log.i(TAG, "Due: $key")
+        // The system keeps the phone awake only until this returns; the service starts after that.
+        val handoff = RingHandoff.of(context)
+        handoff.hold()
         try {
             // Allowed from the background: this broadcast comes from an exact alarm clock.
             context.startForegroundService(PhoneRingService.startIntent(context, key))
         } catch (e: Exception) {
             Log.e(TAG, "Could not start the ringing service, posting a plain notification", e)
             postFallbackNotification(context, key)
+            handoff.release()
         }
     }
 
