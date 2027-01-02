@@ -3,6 +3,7 @@ package com.akvalentine.bigalarm.phone
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -101,6 +102,9 @@ class StatusScreenTest {
         compose.savePicture("list-needs-permission.png")
         alarmClock.allowed = true
         runBlocking { graph.scheduler.rescheduleAll() }
+        // The warning showed without the extra information; "Scheduled" is part of it.
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(Tags.ROW_STATUS + id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+        compose.runOnIdle { graph.settings.setExtraInfo(true) }
         compose.waitUntil(5_000) {
             runCatching {
                 compose.onNodeWithTag(Tags.ROW_STATUS + id, useUnmergedTree = true).assertTextContains(Texts.SCHEDULED, substring = true)

@@ -347,8 +347,10 @@ What it does:
 
 - **The alarm list**: each alarm's name large and yellow on black (the same abbreviations and
   capitals as the watch, and the same text-size multiplier on top of the system font size), its
-  time in the phone's 12- or 24-hour format, its repeat, an on/off switch, its next ring as a
-  date and time, and its status on this phone (below). In the watch's order (time, then name).
+  time in the phone's 12- or 24-hour format, the day it rings next and an on/off switch. With
+  "Extra info" on in Settings (it is off unless turned on) a row also has its repeat, its next
+  ring as a date and time, its status on this phone (below) and, while sync is on, its sync
+  status; with it off, of those only a warning is shown. In the watch's order (time, then name).
 - **Add and edit**: name (with one-tap reuse of names already used, when "Reuse names" is on in
   Settings; it is off unless turned on), time, every repeat mode the
   watch has (once, once on a date, every day, chosen days of the week, every N days from a start

@@ -58,8 +58,10 @@ import kotlinx.coroutines.launch
 /**
  * The alarm list: a line saying whether alarms ring on this phone (or what stops them, with the way
  * to the status screen), "Ringing now" while one rings, then one row per alarm in the database's
- * order (time, then name; the watch's order), each with its name large in yellow, its time, its
- * repeat, its next ring, its status on this phone and its switch. The status is what the system
+ * order (time, then name; the watch's order), each with its name large in yellow, its time, the
+ * day it rings next and its switch. With the "Extra info" setting on, a row also has its repeat,
+ * the time of its next ring, its status on this phone and its sync status; with it off, of those
+ * only a warning is shown. The status is what the system
  * answered: "Scheduled on this phone" only when the system took the registration, "Needs
  * permission" when it refused. Switching on a one-off whose date has passed is refused by the
  * shared rule; that row then says so, and a tap on it opens the editor at the date.
@@ -85,6 +87,7 @@ fun AlarmListScreen(
     var refusedId by rememberSaveable { mutableStateOf<Long?>(null) }
     val is24h = LocalIs24Hour.current
     val uppercase = LocalUppercaseNames.current
+    val extraInfo by graph.settings.extraInfo.collectAsState()
     val locale = LocalConfiguration.current.locales[0]
     val rows = alarms?.let { AlarmRows.of(it, now, is24h, uppercase, locale) }
     val snapshot by graph.system.collectAsState()
@@ -177,6 +180,7 @@ fun AlarmListScreen(
                     status = statuses[row.id],
                     sync = syncTexts[row.id],
                     refused = refused,
+                    extraInfo = extraInfo,
                     onToggle = { on ->
                         scope.launch {
                             val result = graph.writes.setEnabled(row.id, on)
@@ -197,8 +201,9 @@ fun AlarmListScreen(
  * screen reader reads the name part as the whole row in one sentence.
  */
 @Composable
-private fun AlarmListRow(row: AlarmRow, status: String?, sync: String?, refused: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit) {
+private fun AlarmListRow(row: AlarmRow, status: String?, sync: String?, refused: Boolean, extraInfo: Boolean, onToggle: (Boolean) -> Unit, onOpen: () -> Unit) {
     val nameSize = NameText.size()
+    val description = if (extraInfo) row.description else row.briefDescription
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -211,7 +216,7 @@ private fun AlarmListRow(row: AlarmRow, status: String?, sync: String?, refused:
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClickLabel = "Edit", onClick = onOpen)
-                .semantics { contentDescription = if (refused) "${row.description}. ${Texts.ROW_PAST_DATE}" else row.description }
+                .semantics { contentDescription = if (refused) "$description. ${Texts.ROW_PAST_DATE}" else description }
                 .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
                 .testTag(Tags.ROW_NAME + row.id),
             fontSize = nameSize,
@@ -230,16 +235,17 @@ private fun AlarmListRow(row: AlarmRow, status: String?, sync: String?, refused:
                     .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 12.dp),
             ) {
                 Text(row.time, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
-                Text(row.repeat, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (extraInfo) Text(row.repeat, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    if (refused) Texts.ROW_PAST_DATE else row.nextRing,
+                    if (refused) Texts.ROW_PAST_DATE else if (extraInfo) row.nextRing else row.nextDay,
                     modifier = Modifier.testTag(Tags.ROW_NEXT + row.id),
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (refused) Yellow else Color.White,
                     fontWeight = if (refused) FontWeight.Bold else FontWeight.Normal,
                 )
-                if (status != null) {
-                    val warn = status.startsWith(AlarmStatuses.NEEDS_PERMISSION)
+                // A warning is shown whatever the setting: it says this alarm will not ring as set.
+                val warn = status?.startsWith(AlarmStatuses.NEEDS_PERMISSION) == true
+                if (status != null && (extraInfo || warn)) {
                     Text(
                         status,
                         modifier = Modifier.testTag(Tags.ROW_STATUS + row.id),
@@ -248,9 +254,9 @@ private fun AlarmListRow(row: AlarmRow, status: String?, sync: String?, refused:
                         fontWeight = if (warn) FontWeight.Bold else FontWeight.Normal,
                     )
                 }
-                if (sync != null) {
+                val problem = sync?.startsWith("The watch could not") == true
+                if (sync != null && (extraInfo || problem)) {
                     // From the sync's status only: "On both" only once the watch said it holds and scheduled this version.
-                    val problem = sync.startsWith("The watch could not")
                     Text(
                         sync,
                         modifier = Modifier.fillMaxWidth().testTag(Tags.ROW_SYNC + row.id),

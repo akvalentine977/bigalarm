@@ -57,6 +57,15 @@ class AlarmRowsTest {
     }
 
     @Test
+    fun theShortFormHasOnlyTheDayOfTheNextRing() {
+        val rows = AlarmRows.of(alarms, now, is24h = false, uppercase = true, locale = locale)
+        assertEquals("Wed 23 Dec 2026", rows[0].nextDay)
+        assertEquals("an alarm that is off says so", "Off", rows[1].nextDay)
+        assertEquals("Sun 10 Jan 2027", rows[2].nextDay)
+        assertEquals(rows[0].name + ", 7:00 AM, Wed 23 Dec 2026", rows[0].briefDescription)
+    }
+
+    @Test
     fun timesFollowThe24HourSetting() {
         val rows = AlarmRows.of(alarms, now, is24h = true, uppercase = true, locale = locale)
         assertEquals(listOf("07:00", "07:30", "20:05"), rows.map { it.time })

@@ -242,6 +242,8 @@ class SyncScreensTest {
     private fun metGraph(): Triple<PhoneGraph, FakeWearApi, List<Long>> {
         val wear = FakeWearApi(listOf(LinkNode("node-watch-1", "Watch", nearby = true)))
         val graph = testGraph(wear = wear).also { graphs += it }
+        // The sync line of each row is part of the extra information.
+        graph.settings.setExtraInfo(true)
         val ids = listOf(seed(graph, "On both alarm", 6), seed(graph, "Refused alarm", 7), seed(graph, "Waiting alarm", 8))
         assertFalse("off by default", graph.settings.syncEnabled.value)
         graph.link.turn(true)

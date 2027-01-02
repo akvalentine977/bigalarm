@@ -42,7 +42,8 @@ class ListScreenTest {
     @get:Rule
     val english = EnglishLocaleRule()
 
-    private val graph = testGraph()
+    // These tests read the full rows.
+    private val graph = testGraph().also { it.settings.setExtraInfo(true) }
 
     @After
     fun close() {

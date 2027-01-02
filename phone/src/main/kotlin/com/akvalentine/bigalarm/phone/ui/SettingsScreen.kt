@@ -51,6 +51,7 @@ fun SettingsScreen(
     val scale by settings.textScale.collectAsState()
     val uppercase by settings.uppercaseNames.collectAsState()
     val reuseNames by settings.reuseNames.collectAsState()
+    val extraInfo by settings.extraInfo.collectAsState()
     val snooze by settings.snoozeMinutes.collectAsState()
     val ringMinutes by settings.autoSilenceMinutes.collectAsState()
     val vibrate by settings.defaultVibrate.collectAsState()
@@ -114,6 +115,7 @@ fun SettingsScreen(
             )
             SwitchRow("Capital letters", uppercase, settings::setUppercaseNames, Tags.CAPITALS, "Show alarm names in capitals")
             SwitchRow("Reuse names", reuseNames, settings::setReuseNames, Tags.REUSE_NAMES, "Offer names already used when naming an alarm")
+            SwitchRow("Extra info", extraInfo, settings::setExtraInfo, Tags.EXTRA_INFO, "Show each alarm's repeat, next ring time and status in the list")
 
             SectionTitle("Snooze")
             Stepper(

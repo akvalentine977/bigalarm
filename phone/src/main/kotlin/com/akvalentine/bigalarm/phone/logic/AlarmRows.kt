@@ -27,6 +27,15 @@ object NextRing {
     }
 
     /**
+     * The short form for a row without the extra information: only the day of the next ring, or
+     * the same words as [text] when there is none.
+     */
+    fun day(alarm: Alarm, now: ZonedDateTime, is24h: Boolean, locale: Locale): String {
+        val next = Schedule.nextTrigger(alarm, now) ?: return text(alarm, now, is24h, locale)
+        return Format.date(next.toLocalDate().toEpochDay(), locale)
+    }
+
+    /**
      * The editor's line under the settings, as the watch's editor words it: when the draft would
      * ring next (as if switched on, any snooze dropped, since a save clears it) and how far off
      * that is, or that saving turns a switched-off alarm on, or that any change would.
@@ -54,6 +63,10 @@ data class AlarmRow(
     val nextRing: String,
     /** The whole row as one sentence for a screen reader. */
     val description: String,
+    /** Only the day it rings next (or why it will not), for a row without the extra information. */
+    val nextDay: String = nextRing,
+    /** The row without the extra information as one sentence for a screen reader. */
+    val briefDescription: String = description,
 )
 
 /** The list's rows. Pure Kotlin; the screen only draws them. */
@@ -69,6 +82,7 @@ object AlarmRows {
             val time = Format.time(alarm.hour, alarm.minute, is24h, locale)
             val repeat = Format.repeat(alarm.repeat, locale)
             val next = NextRing.text(alarm, now, is24h, locale)
-            AlarmRow(alarm.id, name, time, repeat, alarm.enabled, next, "$name, $time, $repeat, $next")
+            val day = NextRing.day(alarm, now, is24h, locale)
+            AlarmRow(alarm.id, name, time, repeat, alarm.enabled, next, "$name, $time, $repeat, $next", day, "$name, $time, $day")
         }
 }

@@ -35,6 +35,13 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
     /** Offer the names of the alarms already stored when naming an alarm. Off unless turned on. */
     val reuseNames: StateFlow<Boolean> = _reuseNames
 
+    private val _extraInfo = MutableStateFlow(prefs.getBoolean(KEY_EXTRA_INFO, false))
+    /**
+     * Show each alarm's repeat, the time of its next ring and its status lines in the list. Off
+     * unless turned on: a row then has its name, its time and the day it rings next (and any warning).
+     */
+    val extraInfo: StateFlow<Boolean> = _extraInfo
+
     private val _snoozeMinutes = MutableStateFlow(prefs.getInt(KEY_SNOOZE, PhoneSettingsRules.DEFAULT_SNOOZE_MINUTES))
     val snoozeMinutes: StateFlow<Int> = _snoozeMinutes
 
@@ -100,6 +107,11 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
         prefs.edit { putBoolean(KEY_REUSE_NAMES, value) }
     }
 
+    fun setExtraInfo(value: Boolean) {
+        _extraInfo.value = value
+        prefs.edit { putBoolean(KEY_EXTRA_INFO, value) }
+    }
+
     fun setSnoozeMinutes(minutes: Int) {
         val value = PhoneSettingsRules.snooze(minutes)
         _snoozeMinutes.value = value
@@ -133,6 +145,7 @@ class PhoneSettings(context: Context, fileName: String = FILE_NAME) {
         private const val KEY_TEXT_SCALE = "text_scale"
         private const val KEY_UPPERCASE_NAMES = "uppercase_names"
         private const val KEY_REUSE_NAMES = "reuse_names"
+        private const val KEY_EXTRA_INFO = "extra_info"
         private const val KEY_SNOOZE = "snooze_minutes"
         private const val KEY_AUTO_SILENCE = "auto_silence_minutes"
         private const val KEY_DEFAULT_VIBRATE = "default_vibrate"
